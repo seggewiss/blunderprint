@@ -1,0 +1,209 @@
+"""Background threads: engine analysis and online sync."""
+from __future__ import annotations
+
+import threading
+import traceback
+
+from PySide6.QtCore import QThread, Signal
+
+from .. import analysis, db, lichess, pgnio
+
+
+class AnalysisWorker(QThread):
+    progress = Signal(str, int)  # status text, percent of the current game
+    gameDone = Signal(int)
+    failed = Signal(str)
+
+    def __init__(self, game_ids, parent=None):
+        super().__init__(parent)
+        self._queue = list(dict.fromkeys(game_ids))
+        self._lock = threading.Lock()
+        self._cancel = False
+        self.done = 0
+
+    def add(self, game_ids) -> None:
+        with self._lock:
+            for gid in game_ids:
+                if gid not in self._queue:
+                    self._queue.append(gid)
+
+    def cancel(self) -> None:
+        self._cancel = True
+
+    def run(self) -> None:
+        con = db.connect()
+        try:
+            path = analysis.find_engine(db.get("engine_path", con))
+            if not path:
+                self.failed.emit("No chess engine found. Put Stockfish into the 'engines' folder of the app or "
+                                 "its data folder, or choose one in Settings.")
+                return
+            try:
+                threads = int(db.get("threads", con) or 0) or None
+            except ValueError:
+                threads = None
+            try:
+                engine = analysis.open_engine(path, threads)
+            except Exception as exc:  # engine missing or not UCI
+                self.failed.emit(f"Could not start the engine ({path}): {exc}")
+                return
+            limit = analysis.limit_from_settings(con)
+            try:
+                while not self._cancel:
+                    with self._lock:
+                        if not self._queue:
+                            break
+                        gid = self._queue.pop(0)
+                        total = self.done + len(self._queue) + 1
+                    n = self.done + 1
+
+                    def report(i, count, n=n, total=total):
+                        self.progress.emit(f"Analysing game {n} of {total}", int(100 * i / max(1, count)))
+
+                    try:
+                        analysis.analyse_and_store(con, engine, gid, limit, report, lambda: self._cancel)
+                    except analysis.Cancelled:
+                        break
+                    except Exception as exc:
+                        self.failed.emit(f"Game {gid} could not be analysed: {exc}")
+                        traceback.print_exc()
+                    self.done += 1
+                    self.gameDone.emit(gid)
+            finally:
+                try:
+                    engine.quit()
+                except Exception:
+                    pass
+        finally:
+            con.close()
+
+
+class SyncWorker(QThread):
+    status = Signal(str)
+    finishedSync = Signal(list, int, str)  # new ids, duplicates, error text
+
+    def __init__(self, site: str, username: str, amount: int, parent=None):
+        super().__init__(parent)
+        self.site, self.username, self.amount = site, username, amount
+
+    def run(self) -> None:
+        con = db.connect()
+        try:
+            names = db.usernames(con)
+            if self.site == "chess.com":
+                new, dupes = pgnio.import_chesscom(con, self.username, self.amount, names, self.status.emit)
+            else:
+                new, dupes = pgnio.import_lichess(con, self.username, self.amount, names, self.status.emit)
+            self.finishedSync.emit(new, dupes, "")
+        except Exception as exc:
+            msg = str(exc)
+            if "404" in msg:
+                msg = f"User '{self.username}' was not found on {self.site}."
+            self.finishedSync.emit([], 0, msg)
+        finally:
+            con.close()
+
+
+class CallWorker(QThread):
+    """Runs one network call off the GUI thread. The call must not touch the GUI thread's database connection."""
+    done = Signal(object)
+    failed = Signal(str, str)  # message, kind: 'auth' (connect again), 'rate' (wait a minute), 'refused', 'other'
+
+    def __init__(self, fn, *args, parent=None):
+        super().__init__(parent)
+        self.fn, self.args = fn, args
+
+    def run(self) -> None:
+        try:
+            self.done.emit(self.fn(*self.args))
+        except Exception as exc:  # shown to the player, never fatal
+            kind = error_kind(exc)
+            if kind == "other":
+                traceback.print_exc()
+            self.failed.emit(str(exc) or type(exc).__name__, kind)
+
+
+def error_kind(exc: Exception) -> str:
+    """'auth' (connect again), 'scope' (connect again to allow this), 'rate' (wait a minute), 'refused', 'other'."""
+    if isinstance(exc, lichess.NotConnected):
+        return "auth"
+    if isinstance(exc, lichess.MissingScope):
+        return "scope"
+    if isinstance(exc, lichess.RateLimited):
+        return "rate"
+    if isinstance(exc, lichess.Refused):
+        return "refused"
+    return "other"
+
+
+class StreamWorker(QThread):
+    """Reads one Lichess stream (lichess.Stream) until it ends or stop() closes it."""
+    opened = Signal()
+    item = Signal(object)    # each JSON object (keep-alive lines are skipped)
+    ended = Signal(str, str)  # message ('' when it ended normally or was stopped), kind: '', 'stopped' or error_kind
+
+    def __init__(self, stream, parent=None):
+        super().__init__(parent)
+        self.stream = stream
+
+    def stop(self) -> None:
+        self.stream.close()
+
+    def run(self) -> None:
+        try:
+            self.stream.open()
+            self.opened.emit()
+            for obj in self.stream:
+                if self.stream.closed:
+                    break
+                if obj is not None:
+                    self.item.emit(obj)
+        except Exception as exc:
+            if self.stream.closed or isinstance(exc, lichess.Closed):
+                self.ended.emit("", "stopped")
+            else:
+                self.ended.emit(str(exc) or type(exc).__name__, error_kind(exc))
+            return
+        self.ended.emit("", "stopped" if self.stream.closed else "")
+
+
+def run_call(owner, fn, *args, on_done=None, on_failed=None) -> CallWorker:
+    """Start a CallWorker and keep it alive until it finishes (owner keeps a set in `_calls`)."""
+    calls = getattr(owner, "_calls", None)
+    if calls is None:
+        calls = owner._calls = set()
+    w = CallWorker(fn, *args, parent=owner)
+    if on_done:
+        w.done.connect(on_done)
+    if on_failed:
+        w.failed.connect(on_failed)
+    calls.add(w)
+    w.finished.connect(lambda: calls.discard(w))
+    w.start()
+    return w
+
+
+class LichessLoginWorker(QThread):
+    """Connect to Lichess: show the approval page in the browser, wait for the answer, fetch the token."""
+    urlReady = Signal(str)
+    done = Signal(str, str, object)  # token, username, expires_in
+    failed = Signal(str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._cancel = False
+
+    def cancel(self) -> None:
+        self._cancel = True
+
+    def run(self) -> None:
+        try:
+            login = lichess.Login()
+            self.urlReady.emit(login.url)
+            if not login.wait(600, lambda: self._cancel):
+                self.failed.emit("Stopped." if self._cancel else "No answer from Lichess within 10 minutes.")
+                return
+            tok, user, expires = login.finish()
+            self.done.emit(tok, user, expires)
+        except Exception as exc:
+            self.failed.emit(str(exc) or type(exc).__name__)

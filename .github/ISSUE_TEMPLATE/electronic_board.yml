@@ -1,0 +1,24 @@
+name: Electronic board report
+description: The DGT Pegasus (or another board) doesn't connect or misreads moves
+labels: [eboard]
+body:
+  - type: input
+    id: board
+    attributes:
+      label: Board and firmware
+      description: The firmware version is in DGT's own app (or leave it out if you don't know it).
+      placeholder: "DGT Pegasus, firmware 1.1"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: Which tab, the position (FEN if you have it), the move you made on the board, and what the app did.
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system and Bluetooth adapter
+      placeholder: "Windows 11, Intel AX211"

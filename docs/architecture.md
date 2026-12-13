@@ -1,0 +1,81 @@
+# Architecture
+
+Blunderprint is a single-process desktop app: Python 3.12, Qt 6 through PySide6, python-chess, and a
+Stockfish process spoken to over UCI. All state lives in one SQLite file. There is no server.
+
+```
+src/blunderprint/
+├── db.py            SQLite schema, migrations, settings, data folder (and the one-time Chess Trainer import)
+├── pgnio.py         PGN parsing; chess.com and Lichess game downloads
+├── analysis.py      Stockfish analysis: win chances, judgements, mistake categories, drill cards
+├── stats.py         Statistics for the Progress and Today tabs
+├── plan.py          Default weekly plan, milestones, mistake categories and the advice for each
+├── lichess.py       Lichess API: OAuth (PKCE), puzzles, Board API games, game export
+├── puzzles.py       Puzzle solving rules, puzzle drill schedule, sessions from plan tasks
+├── play.py          Lichess games: what a task asks for, live game state, import and logging afterwards
+├── endgames.py      Endgame positions, Lichess tablebase probing, outcome rules, mastery
+├── eboard.py        DGT Pegasus protocol and the move tracker (pure logic, no Bluetooth)
+├── coach.py         AI coach: data snapshot, Claude Code / Anthropic API calls, review and chat storage
+├── coach_schema.py  The weekly review's structure (pydantic, imported lazily)
+├── secret.py        DPAPI (Windows) or system keyring for the API key and the Lichess token
+├── shortcuts.py     Windows Desktop / Start menu shortcuts for the portable build
+├── assets/          The app icon
+└── ui/              Qt widgets: one module per tab, plus the board, charts, theme and worker threads
+    └── eboard_link.py  Bluetooth LE connection (bleak on its own asyncio thread) and the board controller
+```
+
+## Layers
+
+- **Domain modules** (everything outside `ui/`) don't import Qt. They take a `sqlite3.Connection` and return
+  plain data, so they're tested directly (`tests/`) without a display.
+- **UI modules** (`ui/`) build widgets and call the domain modules. Long work runs on `QThread` workers
+  (`ui/workers.py`, plus the coach and Lichess stream threads). Workers open their own database connection
+  with `db.connect()`; the GUI thread uses `db.db()`.
+- **Optional features** import their packages lazily: `anthropic` only when the coach uses an API key, `bleak`
+  only when the electronic board connects. The app runs without either installed.
+
+## Data
+
+`db.SCHEMA` creates every table with `CREATE TABLE IF NOT EXISTS`. `db._migrate` brings older databases up to
+date in place: new columns, renamed plan texts and areas, new milestones. Migrations only change rows that still
+hold an old default text, never what the player wrote. Add a migration whenever a default text or name changes.
+
+The database runs in WAL mode. To copy a live database (tests, imports), use SQLite's backup API, never a plain
+file copy, which would miss changes still waiting in the `-wal` file.
+
+## How a game becomes training
+
+1. `pgnio.import_text` stores the PGN, works out which side the player had from their usernames, and the result.
+2. `analysis.analyse_game` asks Stockfish for every position. A move's cost is the drop in the mover's winning
+   chances (`win_pct`, the Lichess formula). The category comes from what the engine's lines do to material in the
+   next few moves, the game phase, and the clock.
+3. `analysis.save` stores the moves and turns each of the player's mistakes and blunders into a drill card.
+4. `stats` and the Today tab pick the most frequent category in the last 20 analysed games (blunders count
+   double) and map it, through `plan.FOCUS`, to advice and Lichess puzzle themes.
+
+## Online services
+
+| Service | Used for | Module |
+|---|---|---|
+| chess.com published-data API | game archives (no account) | `pgnio` |
+| Lichess API | games, puzzles, Board API play, OAuth | `lichess`, `play` |
+| Lichess tablebase | endgame opponent and judge (no account) | `endgames` |
+| Anthropic / Claude Code | the optional coach | `coach` |
+
+Every request sends `pgnio.USER_AGENT`. `BLUNDERPRINT_LICHESS` points the Lichess client at another server
+(the tests point it at a closed port so nothing reaches lichess.org by accident).
+
+## Environment variables
+
+| Variable | Effect |
+|---|---|
+| `BLUNDERPRINT_DATA` | Use this data folder instead of the default one |
+| `BLUNDERPRINT_LICHESS` | Lichess base URL (tests, a local lila instance) |
+| `BLUNDERPRINT_ENGINE` | Tests only: the Stockfish binary for the engine tests |
+| `ANTHROPIC_BASE_URL` | The coach's API endpoint (point it at a test server for `--coachtest`) |
+
+## Diagnostics
+
+`blunderprint --selftest <folder>` analyses pending games, screenshots every tab and a game, writes
+`selftest.txt` and quits. CI runs it against the portable build with `tools/demo_data.py`'s sample games.
+Add `--coachtest` to also run a review and a chat; point `ANTHROPIC_BASE_URL` at a test server to avoid costs.

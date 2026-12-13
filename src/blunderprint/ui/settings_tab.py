@@ -1,0 +1,560 @@
+"""Settings: usernames, engine, analysis strength, data folder."""
+from __future__ import annotations
+
+import os
+
+from PySide6.QtCore import Qt, QUrl, Signal
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import (
+    QApplication,
+    QButtonGroup,
+    QCheckBox,
+    QDoubleSpinBox,
+    QFileDialog,
+    QFormLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QRadioButton,
+    QScrollArea,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .. import __version__, analysis, coach, db, lichess
+from .charts import card
+from .eboard_link import available as eboard_available
+from .eboard_link import controller as eboard_controller
+
+
+class SettingsTab(QWidget):
+    changed = Signal()
+    reanalyseAll = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        outer.addWidget(scroll)
+        body = QWidget()
+        scroll.setWidget(body)
+        root = QVBoxLayout(body)
+        root.setContentsMargins(24, 16, 24, 16)
+        root.setSpacing(16)
+
+        c, l = card("You", "These names tell the app which side you played. Separate several with commas "
+                           "(e.g. chess.com name, Lichess name, your real name for over-the-board games).")
+        f = QFormLayout()
+        self.names = QLineEdit()
+        self.names.setPlaceholderText("your-chesscom-name, Your Name (as in your OTB PGNs)")
+        self.chesscom = QLineEdit()
+        self.chesscom.setPlaceholderText("chess.com username")
+        self.lichess = QLineEdit()
+        self.lichess.setPlaceholderText("Lichess username (optional)")
+        self.months = QSpinBox()
+        self.months.setRange(0, 240)
+        self.months.setSuffix(" months")
+        self.months.setSpecialValueText("everything")
+        f.addRow("My names", self.names)
+        f.addRow("chess.com", self.chesscom)
+        f.addRow("Lichess", self.lichess)
+        f.addRow("Sync history", self.months)
+        l.addLayout(f)
+        root.addWidget(c)
+
+        c, l = card("Lichess", "Connect your Lichess account to play games in the Play tab, and so the puzzles you "
+                               "solve count on Lichess (puzzle rating, puzzle dashboard) and Lichess only sends puzzles "
+                               "you haven't seen. You approve it on lichess.org in your browser: the app never sees "
+                               "your password. It may read and submit puzzles, play the moves you make in the app, and "
+                               "send the challenges you start; nothing else (no messages, no account changes).")
+        row = QHBoxLayout()
+        self.li_connect = QPushButton("Connect Lichess")
+        self.li_connect.setObjectName("primary")
+        self.li_connect.clicked.connect(self._lichess_connect)
+        self.li_disconnect = QPushButton("Disconnect")
+        self.li_disconnect.clicked.connect(self._lichess_disconnect)
+        row.addWidget(self.li_connect)
+        row.addWidget(self.li_disconnect)
+        row.addStretch(1)
+        l.addLayout(row)
+        self.li_status = QLabel()
+        self.li_status.setObjectName("muted")
+        self.li_status.setWordWrap(True)
+        self.li_status.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        l.addWidget(self.li_status)
+        root.addWidget(c)
+        self.login_worker = None
+
+        c, l = card("Electronic board", "Play puzzles, Lichess games and drills on a DGT Pegasus over Bluetooth. "
+                                        "Moves you make on the board are played in the app; the board's lights show "
+                                        "the moves you need to copy onto it (your opponent's reply, a take-back). "
+                                        "The board can only be connected to one device at a time, so disconnect it "
+                                        "from your phone or browser first. Captures: lift both pieces, then place yours. "
+                                        "Castling: move the king first, then the rook.")
+        row = QHBoxLayout()
+        self.eb_connect = QPushButton("Connect board")
+        self.eb_connect.setObjectName("primary")
+        self.eb_connect.clicked.connect(self._eboard_connect)
+        self.eb_disconnect = QPushButton("Disconnect")
+        self.eb_disconnect.clicked.connect(self._eboard_disconnect)
+        self.eb_forget = QPushButton("Forget this board")
+        self.eb_forget.setToolTip("Connect to any Pegasus next time, not only the one used before.")
+        self.eb_forget.clicked.connect(self._eboard_forget)
+        for b in (self.eb_connect, self.eb_disconnect, self.eb_forget):
+            row.addWidget(b)
+        row.addStretch(1)
+        l.addLayout(row)
+        self.eb_status = QLabel()
+        self.eb_status.setObjectName("muted")
+        self.eb_status.setWordWrap(True)
+        l.addWidget(self.eb_status)
+        root.addWidget(c)
+        eb = eboard_controller()
+        eb.status.connect(lambda _t: self._eboard_status())
+
+        c, l = card("Engine and analysis")
+        f = QFormLayout()
+        row = QHBoxLayout()
+        self.engine = QLineEdit()
+        self.engine.setPlaceholderText("Empty = use the bundled Stockfish")
+        browse = QPushButton("Browse…")
+        browse.clicked.connect(self._browse)
+        row.addWidget(self.engine, 1)
+        row.addWidget(browse)
+        f.addRow("Engine (UCI .exe)", row)
+        self.engine_status = QLabel()
+        self.engine_status.setObjectName("muted")
+        self.engine_status.setWordWrap(True)
+        f.addRow("", self.engine_status)
+        self.depth = QSpinBox()
+        self.depth.setRange(8, 30)
+        self.depth.setToolTip("16 is plenty to find the mistakes of club games. Higher is slower.")
+        self.movetime = QDoubleSpinBox()
+        self.movetime.setRange(0.1, 10)
+        self.movetime.setSingleStep(0.1)
+        self.movetime.setSuffix(" s")
+        self.threads = QSpinBox()
+        self.threads.setRange(0, os.cpu_count() or 8)
+        self.threads.setSpecialValueText("auto")
+        self.auto = QCheckBox("Analyse new games automatically after importing")
+        f.addRow("Depth", self.depth)
+        f.addRow("Max time per position", self.movetime)
+        f.addRow("CPU threads", self.threads)
+        f.addRow("", self.auto)
+        l.addLayout(f)
+        re = QPushButton("Re-analyse all games with these settings")
+        re.clicked.connect(self._reanalyse)
+        l.addWidget(re)
+        root.addWidget(c)
+
+        c, l = card("AI coach", "The Coach tab uses Claude, Anthropic's AI model. Connect it through Claude Code on "
+                                "this PC, which uses your Claude subscription, or with an API key, billed per answer.")
+        f = self.coach_form = QFormLayout()
+        conn = QVBoxLayout()
+        self.via_cli = QRadioButton("Claude Code on this PC (your Claude subscription)")
+        self.via_api = QRadioButton("Anthropic API key (billed per answer)")
+        self._conn_group = QButtonGroup(self)
+        for b in (self.via_cli, self.via_api):
+            self._conn_group.addButton(b)
+            conn.addWidget(b)
+        f.addRow("Connect with", conn)
+        self._loading = False
+        self.via_cli.toggled.connect(self._backend_changed)
+
+        self.cli_box = QWidget()
+        cli_lay = QVBoxLayout(self.cli_box)
+        cli_lay.setContentsMargins(0, 0, 0, 0)
+        cli_row = QHBoxLayout()
+        self.cli_path = QLineEdit()
+        self.cli_path.setPlaceholderText("Found automatically (claude.exe)")
+        self.cli_path.editingFinished.connect(lambda: self._cli_status())
+        cli_row.addWidget(self.cli_path, 1)
+        for text, slot in (("Browse…", self._browse_cli), ("Check", self._check_cli)):
+            b = QPushButton(text)
+            b.clicked.connect(slot)
+            cli_row.addWidget(b)
+        cli_lay.addLayout(cli_row)
+        self.cli_label = QLabel()
+        self.cli_label.setObjectName("muted")
+        self.cli_label.setWordWrap(True)
+        self.cli_label.setTextInteractionFlags(Qt.TextSelectableByMouse)  # so the commands can be copied
+        cli_lay.addWidget(self.cli_label)
+        f.addRow("Claude Code", self.cli_box)
+
+        self.key_box = QWidget()
+        key_lay = QVBoxLayout(self.key_box)
+        key_lay.setContentsMargins(0, 0, 0, 0)
+        key_row = QHBoxLayout()
+        self.key = QLineEdit()
+        self.key.setEchoMode(QLineEdit.Password)
+        key_row.addWidget(self.key, 1)
+        for text, slot in (("Save key", self._save_key), ("Check", self._check_key), ("Remove", self._remove_key)):
+            b = QPushButton(text)
+            b.clicked.connect(slot)
+            key_row.addWidget(b)
+        key_lay.addLayout(key_row)
+        self.key_status = QLabel()
+        self.key_status.setObjectName("muted")
+        self.key_status.setWordWrap(True)
+        self.key_status.setOpenExternalLinks(True)
+        key_lay.addWidget(self.key_status)
+        f.addRow("API key", self.key_box)
+        self.about = QPlainTextEdit()
+        self.about.setFixedHeight(150)
+        self.about.setToolTip("Your coach reads this before every answer. Mention what you own, your club, "
+                              "how much time you have and how far you are in your books.")
+        f.addRow("About you", self.about)
+        self.coach_auto = QCheckBox("Write the weekly review automatically when it's due")
+        f.addRow("", self.coach_auto)
+        self.spent = QLabel()
+        self.spent.setObjectName("muted")
+        self.spent.setWordWrap(True)
+        f.addRow("", self.spent)
+        l.addLayout(f)
+        root.addWidget(c)
+
+        c, l = card("Data")
+        self.data_label = QLabel()
+        self.data_label.setObjectName("muted")
+        self.data_label.setWordWrap(True)
+        l.addWidget(self.data_label)
+        row = QHBoxLayout()
+        open_btn = QPushButton("Open data folder")
+        open_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(db.data_dir()))))
+        row.addWidget(open_btn)
+        lnk_btn = QPushButton("Add to Desktop and Start menu")
+        lnk_btn.clicked.connect(self.make_shortcuts)
+        row.addWidget(lnk_btn)
+        row.addStretch(1)
+        l.addLayout(row)
+        root.addWidget(c)
+
+        save_row = QHBoxLayout()
+        save_row.addStretch(1)
+        self.saved = QLabel()
+        self.saved.setObjectName("muted")
+        save_row.addWidget(self.saved)
+        save = QPushButton("Save settings")
+        save.setObjectName("primary")
+        save.clicked.connect(self.save)
+        save_row.addWidget(save)
+        root.addLayout(save_row)
+        root.addStretch(1)
+
+    def refresh(self) -> None:
+        self.names.setText(db.get("usernames"))
+        self.chesscom.setText(db.get("chesscom_user"))
+        self.lichess.setText(db.get("lichess_user"))
+        self.months.setValue(int(db.get("sync_months") or 3))
+        self.engine.setText(db.get("engine_path"))
+        self.depth.setValue(int(db.get("depth") or 16))
+        self.movetime.setValue(float(db.get("movetime") or 1.0))
+        self.threads.setValue(int(db.get("threads") or 0))
+        self.auto.setChecked(db.get("auto_analyze") == "1")
+        self._eboard_status()
+        self.about.setPlainText(db.get("coach_about"))
+        self.coach_auto.setChecked(db.get("coach_auto") == "1")
+        self._loading = True  # showing the stored choice, not a new one
+        (self.via_cli if coach.backend() == "cli" else self.via_api).setChecked(True)
+        self._backend_changed()
+        self._loading = False
+        self.cli_path.setText(db.get("claude_path"))
+        self._cli_status()
+        self.key.clear()
+        self._key_status()
+        self._spent_text()
+        self._engine_status()
+        if self.login_worker is None or not self.login_worker.isRunning():
+            self._lichess_status()
+        self.data_label.setText(f"Your games, analysis, drill cards and training log are stored in "
+                                f"{db.db_path()}. Back up that file to keep your history. Version {__version__}.")
+        self.saved.setText("")
+
+    def _engine_status(self) -> None:
+        found = analysis.find_engine(self.engine.text().strip())
+        self.engine_status.setText(f"Using: {found}" if found else
+                                   "No engine found. Put stockfish.exe in the 'engines' folder or browse to one.")
+
+    def _browse(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Choose a UCI engine", "", "Programs (*.exe);;All files (*)")
+        if path:
+            self.engine.setText(path)
+            self._engine_status()
+
+    def save(self) -> None:
+        names = ", ".join(n.strip() for n in self.names.text().split(",") if n.strip())
+        cc, li = self.chesscom.text().strip(), self.lichess.text().strip()
+        db.put("usernames", names)
+        db.put("chesscom_user", cc)
+        db.put("lichess_user", li)
+        db.put("sync_months", str(self.months.value()))
+        db.put("engine_path", self.engine.text().strip())
+        db.put("depth", str(self.depth.value()))
+        db.put("movetime", str(self.movetime.value()))
+        db.put("threads", str(self.threads.value() or ""))
+        db.put("auto_analyze", "1" if self.auto.isChecked() else "0")
+        db.put("coach_about", self.about.toPlainText().strip())
+        db.put("coach_auto", "1" if self.coach_auto.isChecked() else "0")
+        db.put("claude_path", self.cli_path.text().strip().strip('"'))
+        self._cli_status()
+        if self.key.text().strip():
+            self._save_key()
+        self._engine_status()
+        # games imported before the names were set: work out the side now
+        from .. import pgnio
+        con = db.db()
+        lowered = {n.lower() for n in db.usernames()}
+        fixed = []
+        for g in con.execute("SELECT id, white, black FROM games WHERE user_color IS NULL").fetchall():
+            color = "white" if g["white"].lower() in lowered else "black" if g["black"].lower() in lowered else None
+            if color:
+                pgnio.update_color(con, g["id"], color)
+                fixed.append(g["id"])
+        self.saved.setText("Saved." + (f" Your side was set in {len(fixed)} game(s)." if fixed else ""))
+        self.changed.emit()
+
+    # ------------------------------------------------------------------ Lichess connection
+    def _lichess_status(self, extra: str = "") -> None:
+        con = db.db()
+        on = lichess.connected(con)
+        if on:
+            text = f"Connected as {lichess.account_name(con) or '?'}."
+            if not lichess.can_play(con):
+                text += (" This connection is for puzzles only: press Connect again and approve it on Lichess to "
+                         "play games in the app too.")
+            until = db.get("lichess_token_expires", con)
+            if until:
+                text += f" The connection lasts until {until}; then press Connect Lichess again."
+        else:
+            text = "Not connected. Puzzles still work, but results stay in this app. Playing games needs a connection."
+        self.li_status.setText(f"{extra}\n{text}".strip() if extra else text)
+        self.li_connect.setText("Connect again" if on else "Connect Lichess")
+        self.li_connect.setObjectName("primary" if not on or not lichess.can_play(con) else "")
+        self.li_connect.style().unpolish(self.li_connect)
+        self.li_connect.style().polish(self.li_connect)
+        self.li_connect.setEnabled(True)
+        self.li_disconnect.setEnabled(on)
+
+    def _lichess_connect(self) -> None:
+        if self.login_worker is not None and self.login_worker.isRunning():
+            self.login_worker.cancel()
+            return
+        from .workers import LichessLoginWorker
+        self.login_worker = w = LichessLoginWorker(self)
+        w.urlReady.connect(self._lichess_open)
+        w.done.connect(self._lichess_done)
+        w.failed.connect(lambda msg: self._lichess_status(f"Not connected: {msg}"))
+        w.start()
+        self.li_connect.setText("Stop waiting")
+        self.li_status.setText("Waiting for you to approve the connection on lichess.org in your browser…")
+
+    def _lichess_open(self, url: str) -> None:
+        if not QDesktopServices.openUrl(QUrl.fromEncoded(url.encode("ascii"))):
+            self.li_status.setText(f"Open this address in your browser and approve the connection:\n{url}")
+
+    def _lichess_done(self, tok: str, user: str, expires) -> None:
+        try:
+            lichess.save_token(db.db(), tok, user, expires)
+        except OSError as exc:
+            self._lichess_status(f"Couldn't store the connection: {exc}")
+            return
+        db.put("lichess_checked", "")  # read the puzzle rating next time the Puzzles tab opens
+        self.lichess.setText(db.get("lichess_user"))
+        self._lichess_status("Done.")
+        self.changed.emit()
+
+    def _lichess_disconnect(self) -> None:
+        if QMessageBox.question(self, "Lichess", "Disconnect this app from your Lichess account? Puzzles still "
+                                "work, but results stay in this app, and you can't play games here until you "
+                                "connect again.") != QMessageBox.Yes:
+            return
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            lichess.disconnect(db.db())
+        finally:
+            QApplication.restoreOverrideCursor()
+        db.put("lichess_puzzle_rating", "")
+        self._lichess_status("Disconnected.")
+        self.changed.emit()
+
+    # ------------------------------------------------------------------ electronic board
+    def _eboard_connect(self) -> None:
+        if not eboard_available():
+            QMessageBox.warning(self, "Electronic board", "The Bluetooth part of the app is missing "
+                                "(Python package 'bleak'). Rebuild the app with it installed.")
+            return
+        eboard_controller().connect_board()
+        self._eboard_status()
+
+    def _eboard_disconnect(self) -> None:
+        eboard_controller().disconnect_board()
+        self._eboard_status()
+
+    def _eboard_forget(self) -> None:
+        eboard_controller().forget_board()
+        self._eboard_status()
+
+    def _eboard_status(self) -> None:
+        eb = eboard_controller()
+        on = eb.link.running
+        self.eb_connect.setEnabled(not on)
+        self.eb_disconnect.setEnabled(on)
+        self.eb_forget.setEnabled(bool(db.get("eboard_address")))
+        if not on:
+            saved = db.get("eboard_address")
+            self.eb_status.setText(f"Not connected. Last board: {saved}" if saved else
+                                   "Not connected. Switch the Pegasus on and press Connect board.")
+            return
+        line = eb.status_line().removeprefix("Pegasus: ")
+        self.eb_status.setText(line + ("\nThe app connects to it again when it starts."
+                                       if db.get("eboard_auto") == "1" else ""))
+
+    def shutdown(self) -> None:
+        if self.login_worker is not None and self.login_worker.isRunning():
+            self.login_worker.cancel()
+            self.login_worker.wait(2000)
+
+    # ------------------------------------------------------------------ AI coach connection
+    def _backend_changed(self, _checked: bool = False) -> None:
+        cli = self.via_cli.isChecked()
+        self.coach_form.setRowVisible(self.cli_box, cli)
+        self.coach_form.setRowVisible(self.key_box, not cli)
+        if self._loading:
+            return
+        db.put("coach_backend", "cli" if cli else "api")
+        self._spent_text()
+        self.changed.emit()
+
+    def _spent_text(self) -> None:
+        total, month = coach.spent(db.db())
+        if coach.backend() == "cli":
+            text = ("Through Claude Code, the coach's answers count toward the usage of the Claude account it's "
+                    "signed in with.")
+            if total:
+                text += f" Earlier answers paid by API key: about ${total:.2f}."
+        else:
+            text = f"Spent on the coach so far: about ${total:.2f} (this month ${month:.2f})."
+        self.spent.setText(text + " Sent to Anthropic: your statistics, mistakes with positions, plan, training log, "
+                                  "milestones and the text above. Not sent: usernames, opponents' names or full PGNs.")
+
+    def _cli_status(self, extra: str = "") -> None:
+        exe = coach.find_cli(self.cli_path.text())
+        if exe:
+            text = f"Using {exe}. Press Check to see whether it's signed in."
+        else:
+            text = (f"Claude Code isn't installed on this PC. Install it in PowerShell with:\n{coach.CLI_INSTALL}\n"
+                    f"Then sign in once with your Claude account:\n{coach.login_command()}")
+        self.cli_label.setText(f"{extra}\n{text}".strip() if extra else text)
+
+    def _browse_cli(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Choose claude.exe", os.path.expanduser("~"),
+                                              "Programs (*.exe);;All files (*)")
+        if path:
+            self.cli_path.setText(os.path.normpath(path))
+            db.put("claude_path", self.cli_path.text())
+            self._cli_status()
+            self.changed.emit()
+
+    def _check_cli(self) -> None:
+        exe = coach.find_cli(self.cli_path.text())
+        if exe is None:
+            self._cli_status()
+            return
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            st = coach.cli_status(exe)
+        except coach.CliError as exc:
+            QApplication.restoreOverrideCursor()
+            self.cli_label.setText(str(exc))
+            return
+        QApplication.restoreOverrideCursor()
+        if st.get("loggedIn"):
+            how = st.get("subscriptionType") or st.get("authMethod") or ""
+            self.cli_label.setText(f"Claude Code {st['version']} is signed in" + (f" ({how})" if how else "")
+                                   + ". The coach is ready.")
+        else:
+            self.cli_label.setText(f"Claude Code {st['version']} is installed but not signed in. "
+                                   f"Sign in once in PowerShell with:\n{coach.login_command(exe)}")
+
+    def _key_status(self, extra: str = "") -> None:
+        get = ("Get a key at <a href='https://console.anthropic.com/settings/keys' style='color:#6aabf1'>"
+               "console.anthropic.com</a> (API keys; add credit under Billing).")
+        if db.get("coach_key"):
+            text = "A key is saved, encrypted so only your Windows account can read it."
+            self.key.setPlaceholderText("Saved. Paste a new key to replace it.")
+        elif coach.signed_in_with_ant():
+            text = "No key saved: the coach uses your Anthropic sign-in from 'ant auth login'. " + get
+            self.key.setPlaceholderText("sk-ant-…")
+        else:
+            text = "No key yet. " + get
+            self.key.setPlaceholderText("sk-ant-…")
+        self.key_status.setText(f"{extra} {text}".strip())
+
+    def _save_key(self) -> None:
+        key = self.key.text().strip()
+        if not key:
+            self._key_status("Paste a key first.")
+            return
+        try:
+            coach.save_key(key)
+        except OSError as exc:
+            QMessageBox.warning(self, "AI coach", f"Couldn't store the key: {exc}")
+            return
+        self.key.clear()
+        self._key_status("Saved.")
+        self.changed.emit()
+
+    def _check_key(self) -> None:
+        key = self.key.text().strip() or coach.stored_key()
+        if not key and not coach.has_credentials():
+            self._key_status("Paste a key first.")
+            return
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            coach.check_key(key or None)
+        except Exception as exc:
+            QApplication.restoreOverrideCursor()
+            self._key_status(f"<span style='color:#f18a59'>{coach.friendly_error(exc)}</span>")
+            return
+        QApplication.restoreOverrideCursor()
+        self._key_status("<span style='color:#53c556'>The key works.</span>"
+                         + (" Press Save key to keep it." if self.key.text().strip() else ""))
+
+    def _remove_key(self) -> None:
+        if db.get("coach_key") and QMessageBox.question(
+                self, "AI coach", "Remove the saved API key from this app?") == QMessageBox.Yes:
+            coach.clear_key()
+            self._key_status("Removed.")
+            self.changed.emit()
+
+    def make_shortcuts(self) -> None:
+        from .. import shortcuts
+        try:
+            made, failed = shortcuts.create()
+        except Exception as exc:
+            QMessageBox.warning(self, "Shortcuts", f"Couldn't create the shortcuts: {exc}")
+            return
+        db.put("shortcut_asked", "1")
+        parts = []
+        if made:
+            parts.append("Created:\n" + "\n".join(made))
+        if failed:
+            parts.append("Couldn't create:\n" + "\n".join(f"{p} ({why})" for p, why in failed))
+            if any("desktop" in p.lower() for p, _ in failed):
+                parts.append(shortcuts.BLOCKED_HINT)
+        parts.append("If you move the Blunderprint folder, create them again here.")
+        box = QMessageBox.information if not failed else QMessageBox.warning
+        box(self, "Shortcuts", "\n\n".join(parts))
+
+    def _reanalyse(self) -> None:
+        self.save()
+        n = db.db().execute("SELECT COUNT(*) FROM games").fetchone()[0]
+        if QMessageBox.question(self, "Re-analyse", f"Analyse all {n} games again? This runs in the background "
+                                "and your category corrections are kept.") == QMessageBox.Yes:
+            self.reanalyseAll.emit()
