@@ -113,8 +113,10 @@ class MainWindow(QMainWindow):
         self.games.dataChanged.connect(self._soon_refresh)
         self.drill.openGame.connect(self.games.open_game)
         self.drill.dataChanged.connect(self._soon_refresh)
+        self.drill.askCoach.connect(self._ask_coach)
         self.progress_tab.openGame.connect(self.games.open_game)
         self.plan.dataChanged.connect(self._soon_refresh)
+        self.plan.askCoach.connect(self._ask_coach)
         self.settings.changed.connect(self._soon_refresh)
         self.settings.reanalyseAll.connect(
             lambda: self.request_analysis([r[0] for r in db.db().execute("SELECT id FROM games ORDER BY date DESC")]))
@@ -215,6 +217,10 @@ class MainWindow(QMainWindow):
         w = self.tabs.currentWidget()
         if hasattr(w, "refresh"):
             w.refresh()
+
+    def _ask_coach(self, question: str) -> None:
+        self.tabs.setCurrentWidget(self.coach)
+        self.coach.ask_in_new_chat(question)
 
     def _soon_refresh(self) -> None:
         self._refresh_timer.start(400)

@@ -30,10 +30,10 @@ Everything runs on your computer. Your games and statistics stay in one local SQ
 | **Play** | Real Lichess games with clocks: a seek in the lobby, a challenge to a friend, or the Lichess computer. Finished games are imported and analysed. |
 | **Puzzles** | Lichess puzzles by theme and difficulty, solved like on lichess.org. Rated results count on your Lichess account. |
 | **Endgames** | K+Q vs K, K+R vs K, K+P vs K, Lucena and Philidor against perfect defence from the Lichess tablebase. |
-| **Drill** | Each of your mistakes and each missed puzzle becomes a card, repeated after 1, 3, 7, 14, 30 and 60 days. |
+| **Drill** | Each of your mistakes and each missed puzzle becomes a card, repeated after 1, 3, 7, 14, 30 and 60 days. The solution is the best move a player a bit stronger than you would find, not an engine move (see below). |
 | **Progress** | Rating, accuracy and blunders over time, mistake types, the game phase where they happen, which pieces you hang, results per opening, training minutes per area. |
-| **Coach** | An optional AI coach (Claude, by Anthropic) that reads your statistics and writes a weekly review with concrete plan changes, or answers questions about your games. |
-| **Plan** | An editable weekly schedule and milestones in three phases, from beginner to 2000 over the board. |
+| **Coach** | An optional AI coach (Claude, by Anthropic) that reads your statistics and writes a weekly review with concrete plan changes, or answers questions about your games and changes your plan when you ask. You apply every change yourself with one click. |
+| **Plan** | An editable weekly schedule, milestones in three phases from beginner to 2000 over the board, and your books and courses, which the coach builds the plan on. |
 
 Puzzles, Play and Endgames also work on a **DGT Pegasus** electronic board (experimental, see below).
 
@@ -51,7 +51,8 @@ Puzzles, Play and Endgames also work on a **DGT Pegasus** electronic board (expe
    On first start the app offers to add itself to your Desktop and Start menu.
 
 The folder holds everything the app needs: its own Python runtime (`runtime`, signed by the Python Software
-Foundation) and Stockfish (`engines`). Nothing is installed system-wide, and removing the folder removes the app.
+Foundation), Stockfish, and Leela Chess Zero with the Maia networks (`engines`). Nothing is installed
+system-wide, and removing the folder removes the app.
 
 ### From source (Windows, macOS, Linux)
 
@@ -62,6 +63,7 @@ python -m venv .venv
 .venv\Scripts\activate            # macOS/Linux: source .venv/bin/activate
 pip install -e ".[all]"
 python tools/fetch_stockfish.py   # or put any UCI engine on your PATH as "stockfish"
+python tools/fetch_maia.py        # human moves for the Drill; macOS/Linux: also install lc0 (e.g. brew install lc0)
 blunderprint
 ```
 
@@ -98,6 +100,24 @@ Stockfish evaluates every position. A move's cost is the drop in your winning ch
 | Missed tactic | You could have won material by force |
 | Opening / Endgame technique / Positional | An error without immediate material loss, by game phase |
 | Time trouble | The error came with less than 10% of your starting time left |
+
+## Drill solutions: human moves, not engine moves
+
+Stockfish's first choice is often a move no club player would ever look at. So a drill card's solution is the
+best move a **human** would find instead. [Maia](https://maiachess.com), a neural network trained on millions of
+Lichess games at fixed ratings, says which moves players of your rating plus 200 actually play (at least 5% of
+them). Stockfish then picks the best of those, plus any check or capture, which you should always look at. Any
+move about as good counts. When only an engine finds a clear improvement on your game move, the card is set
+aside. **Settings > Drill solutions** picks another level, from 1100 to 1900.
+
+Every answer says **why** in chess terms, read off the board:
+- what your move takes, attacks, protects or leaves without a defender;
+- whether it's a fork, a pin, or stops or allows a mate;
+- what the opponent answers and what that does;
+- what the line wins or loses, with the moves.
+
+A miss also gets a hint that doesn't give the solution away, for example "Black threatens mate with Qxh2#" or
+"There's a move here that wins a bishop. Start with your checks."
 
 ## Lichess
 
@@ -157,7 +177,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the setup, tests and conventions, and
 ## License
 
 Blunderprint is released under the [MIT License](LICENSE). The Windows release bundles
-[Stockfish](https://stockfishchess.org), which is GPLv3 and runs as a separate program. See
+[Stockfish](https://stockfishchess.org) and [Leela Chess Zero](https://lczero.org) with the
+[Maia](https://github.com/CSSLab/maia-chess) networks, which are GPLv3 and run as separate programs. See
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for all bundled components and their licenses.
 
 Puzzles, the tablebase and online play come from [Lichess](https://lichess.org), a free and open-source

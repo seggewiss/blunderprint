@@ -15,7 +15,7 @@ dist/
 coverage.xml
 htmlcov/
 
-# Stockfish is downloaded by tools/fetch_stockfish.py, never committed
+# Stockfish, lc0 and Maia are downloaded by tools/fetch_stockfish.py and tools/fetch_maia.py, never committed
 engines/*
 !engines/README.md
 

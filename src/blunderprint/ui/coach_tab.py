@@ -4,7 +4,8 @@ from __future__ import annotations
 import json
 import time
 
-from PySide6.QtCore import Qt, QThread, QTimer, Signal
+from PySide6.QtCore import Qt, QThread, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QTextCursor
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -23,6 +24,7 @@ from .. import coach, db, plan
 from . import theme
 from .charts import card
 
+LINK = "#6aabf1"
 VERDICT_STYLE = {
     "buy now": f"background: #24456b; color: {theme.TEXT};",
     "later": f"background: {theme.SURFACE_2}; color: {theme.TEXT_2};",
@@ -95,6 +97,33 @@ def _esc(s: str) -> str:
     return (s or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
+def _colour_links(view: QTextBrowser) -> None:
+    """Markdown links come out in the default dark blue; make them readable on the dark theme."""
+    doc = view.document()
+    block = doc.begin()
+    while block.isValid():
+        it = block.begin()
+        while not it.atEnd():
+            frag = it.fragment()
+            fmt = frag.charFormat()
+            if fmt.isAnchor():
+                cur = QTextCursor(doc)
+                cur.setPosition(frag.position())
+                cur.setPosition(frag.position() + frag.length(), QTextCursor.MoveMode.KeepAnchor)
+                fmt.setForeground(QColor(LINK))
+                cur.setCharFormat(fmt)
+            it += 1
+        block = block.next()
+
+
+def _md(s: str) -> str:
+    """Plain text that Markdown shows as written, on one line."""
+    s = " ".join((s or "").split())
+    for ch in "\\`*_[]<>#|":
+        s = s.replace(ch, "\\" + ch)
+    return s
+
+
 class CoachTab(QWidget):
     dataChanged = Signal()
     reviewWritten = Signal(str)
@@ -138,7 +167,8 @@ class CoachTab(QWidget):
         new_btn.clicked.connect(self._new_chat)
         self.chat_card.head.addWidget(new_btn)
         self.transcript = QTextBrowser()
-        self.transcript.setOpenExternalLinks(True)
+        self.transcript.setOpenLinks(False)  # Apply links change the plan; web links open in the browser
+        self.transcript.anchorClicked.connect(self._link_clicked)
         cl.addWidget(self.transcript, 1)
         self.suggest_box = QVBoxLayout()
         self.suggest_box.setSpacing(4)
@@ -432,6 +462,14 @@ class CoachTab(QWidget):
         self.chat_status.hide()
         self._render_chat()
 
+    def ask_in_new_chat(self, text: str) -> None:
+        """A question from another tab: a fresh conversation, so the coach sees the data as it is now."""
+        if self.chat_worker is not None and self.chat_worker.isRunning():
+            QMessageBox.information(self, "AI coach", "The coach is still answering. Try again when it's done.")
+            return
+        self._new_chat()
+        self.send(text)
+
     def send(self, text: str | None = None) -> None:
         if self.chat_worker is not None and self.chat_worker.isRunning():
             return
@@ -445,7 +483,7 @@ class CoachTab(QWidget):
                                              (self.chat_id,)).fetchone()[0]
         self.input.clear()
         self.messages.append({"role": "user", "content": q})
-        history, snap = list(self.messages), self.chat_snapshot
+        history, snap = coach.with_current_plan(con, self.messages), self.chat_snapshot
         worker = CoachWorker(lambda th, tx, stop: coach.chat_reply(snap, history, th, tx, stop), self)
         worker.thinking.connect(self._chat_thinking)
         worker.text.connect(self._chat_text)
@@ -472,8 +510,16 @@ class CoachTab(QWidget):
 
     def _chat_done(self, result: dict) -> None:
         self.pending = None
-        self.messages.append({"role": "assistant", "content": result["content"]})
-        coach.save_chat(db.db(), self.chat_id, self.messages, result["cost"])
+        con = db.db()
+        message = {"role": "assistant", "content": result["content"]}
+        changes = [ch for ch in coach.plan_changes_in(result["text"]) if not coach.is_noop(con, ch)]
+        if changes:
+            for ch in changes:  # described against the plan as it is now, before any change
+                ch["summary"] = coach.describe_change(con, ch)
+            message["plan_changes"], message["applied"] = changes, []
+        self.messages.append(message)
+        if self.chat_id is not None:
+            coach.save_chat(con, self.chat_id, self.messages, result["cost"])
         self.send_btn.setEnabled(True)
         note = f"Answered for about ${result['cost']:.3f}." if result["cost"] else ""
         if result.get("cut_off"):
@@ -494,23 +540,55 @@ class CoachTab(QWidget):
         self.chat_status.show()
         self._render_chat()
 
+    def _link_clicked(self, url: QUrl) -> None:
+        if url.scheme() != "bp-apply":
+            QDesktopServices.openUrl(url)
+            return
+        msg_no, _sep, which = url.path().partition("/")
+        try:
+            m = self.messages[int(msg_no)]
+            indexes = (range(len(m["plan_changes"])) if which == "all" else [int(which)])
+        except (ValueError, IndexError, KeyError):
+            return
+        con = db.db()
+        failed = []
+        for i in indexes:
+            if i in m["applied"]:
+                continue
+            try:
+                coach.apply_change(con, m["plan_changes"][i])
+            except (ValueError, IndexError) as exc:
+                failed.append(f"{m['plan_changes'][i].get('summary', i + 1)}: {exc}")
+                continue
+            m["applied"] = sorted(set(m["applied"]) | {i})
+        if self.chat_id is not None:
+            coach.save_chat(con, self.chat_id, self.messages, 0)
+        self.dataChanged.emit()
+        self._render_chat()
+        if failed:
+            QMessageBox.warning(self, "Plan changes", "Couldn't apply:\n" + "\n".join(failed) +
+                                "\n\nThe task may have been edited or deleted since. Ask the coach again.")
+
     def _render_chat(self) -> None:
         parts = []
-        for m in self.messages:
+        for n, m in enumerate(self.messages):
             text = coach.text_of(m["content"]).strip()
             if m["role"] == "user":
                 parts.append("**You**\n\n" + "\n".join("> " + line for line in text.splitlines()))
             elif text:
-                parts.append("**Coach**\n\n" + text)
+                parts.append("**Coach**\n\n" + coach.shown_text(text) + self._changes_markdown(n, m))
         if self.pending is not None:
-            parts.append("**Coach**\n\n" + (self.pending or "…"))
+            parts.append("**Coach**\n\n" + (coach.shown_text(self.pending) or "…"))
         if not parts:
             self.transcript.setMarkdown(
                 "Ask anything about your games, your plan or what to buy. The coach sees your statistics, "
-                "your mistakes with Stockfish's better moves, your plan, your training log and your earlier "
-                "reviews. It doesn't see usernames or opponents' names.\n\nTry one of these:")
+                "your mistakes with Stockfish's better moves, your plan, your books and courses, your training log "
+                "and your earlier reviews. It doesn't see usernames or opponents' names.\n\n"
+                "Ask it to change your plan and it proposes the changes with Apply links; nothing changes until "
+                "you press one.\n\nTry one of these:")
         else:
             self.transcript.setMarkdown("\n\n---\n\n".join(parts))
+            _colour_links(self.transcript)
             sb = self.transcript.verticalScrollBar()
             sb.setValue(sb.maximum())
         empty = not self.messages and self.pending is None
@@ -525,3 +603,22 @@ class CoachTab(QWidget):
         else:
             self.chat_cost.setText("")
             self.chat_note.setText("")
+
+    @staticmethod
+    def _changes_markdown(n: int, m: dict) -> str:
+        changes = m.get("plan_changes") or []
+        if not changes:
+            return ""
+        applied = set(m.get("applied", []))
+        parts = ["**Proposed plan changes**"]
+        for i, ch in enumerate(changes):
+            action = "*Applied*" if i in applied else f"**[Apply](bp-apply:{n}/{i})**"
+            lines = [f"**{i + 1}\\. {_md(ch.get('summary', ''))}** · {action}"]
+            if ch.get("reason"):
+                lines.append(_md(ch["reason"]))
+            if ch.get("action") in ("add", "change") and ch.get("detail"):
+                lines.append(f"What exactly: {_md(ch['detail'])}")
+            parts.append("  \n".join(lines))  # one paragraph, line breaks inside
+        if len(changes) - len(applied) > 1:
+            parts.append(f"**[Apply all {len(changes) - len(applied)}](bp-apply:{n}/all)**")
+        return "\n\n" + "\n\n".join(parts)

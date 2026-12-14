@@ -156,6 +156,20 @@ CREATE TABLE IF NOT EXISTS drill (
     last_seen TEXT,
     PRIMARY KEY (game_id, ply)
 );
+-- A drill card's human-best move (human.py) for one Maia level; uci NULL: only an engine finds the fix
+CREATE TABLE IF NOT EXISTS drill_human (
+    game_id    INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+    ply        INTEGER NOT NULL,
+    level      INTEGER NOT NULL,
+    uci        TEXT,
+    san        TEXT,
+    line       TEXT,
+    cp         INTEGER,
+    game_cp    INTEGER,
+    p          REAL,
+    considered TEXT,
+    PRIMARY KEY (game_id, ply)
+);
 CREATE TABLE IF NOT EXISTS training_log (
     id        INTEGER PRIMARY KEY AUTOINCREMENT,
     date      TEXT NOT NULL,
@@ -225,6 +239,15 @@ CREATE TABLE IF NOT EXISTS puzzle_attempts (
     rating_after INTEGER
 );
 CREATE INDEX IF NOT EXISTS puzzle_attempts_date ON puzzle_attempts(date);
+CREATE TABLE IF NOT EXISTS resources (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    sort     INTEGER NOT NULL,
+    title    TEXT NOT NULL,
+    author   TEXT,
+    kind     TEXT NOT NULL,
+    status   TEXT NOT NULL,
+    progress TEXT
+);
 CREATE TABLE IF NOT EXISTS puzzle_drill (
     puzzle_id TEXT PRIMARY KEY REFERENCES puzzles(id) ON DELETE CASCADE,
     due       TEXT,
@@ -330,6 +353,7 @@ DEFAULTS = {
     "movetime": "1.0",
     "threads": "",
     "auto_analyze": "1",
+    "human_level": "auto",  # the drill's solutions: a Maia level (1100..1900), or auto = your rating + 200
     "sync_months": "3",
     "coach_auto": "0",  # opt-in: an automatic review spends the player's API credit or Claude plan usage
 }

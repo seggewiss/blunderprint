@@ -112,18 +112,25 @@ class Tracker:
     each lift and placement is recorded; a legal move is found when the occupancy equals the position
     after that move. A capture also needs its target square to have been lifted (the captured piece
     taken off), because otherwise lifting the moving piece alone would look the same.
+
+    Moves are only recognised once `armed`: after a new position, the board must first match it
+    completely. Otherwise a half-finished setup can look like "position + one legal move" and count
+    as an answer before the player has even started.
     """
     board: chess.Board = field(default_factory=chess.Board)
     occupied: set[int] | None = None
     lifted: set[int] = field(default_factory=set)
+    armed: bool = False
 
     def set_position(self, board: chess.Board) -> None:
         self.board = board.copy(stack=False)
         self.lifted.clear()
+        self.armed = self.in_sync
 
     def set_occupancy(self, occupied: set[int]) -> None:
         self.occupied = set(occupied)
         self.lifted.clear()
+        self.armed = self.in_sync
 
     def field_changed(self, square: int, placed: bool) -> None:
         if self.occupied is None:
@@ -135,6 +142,7 @@ class Tracker:
             self.lifted.add(square)
         if self.in_sync:
             self.lifted.clear()
+            self.armed = True
 
     @property
     def in_sync(self) -> bool:
@@ -147,7 +155,7 @@ class Tracker:
 
     def detect(self) -> list[chess.Move]:
         """The legal moves the board now shows (promotions: one per piece; the caller asks which)."""
-        if self.occupied is None or self.in_sync:
+        if self.occupied is None or not self.armed or self.in_sync:
             return []
         found = []
         for move in self.board.legal_moves:

@@ -188,6 +188,56 @@ def test_copying_a_capture_by_swapping_pieces_then_recapturing():
     assert ucis(t.detect()) == ["d8d5"]
 
 
+PUZZLE_FEN = "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3"
+
+
+def test_half_finished_setup_never_counts_as_a_move():
+    # The board still shows the start position; the puzzle wants 1.e4 e5 2.Nf3 Nc6 on it.
+    t = tracker()
+    t.set_position(chess.Board(PUZZLE_FEN))
+    assert not t.armed
+    lift(t, "e2")
+    place(t, "e4")
+    lift(t, "e7")
+    place(t, "e5")
+    lift(t, "g1")
+    place(t, "f3")
+    # Now the board is "puzzle position before ...Nc6" = puzzle position + b8-c6 undone. Setting up
+    # further by lifting b8 and placing c6 must not be read as a move of the puzzle position.
+    lift(t, "b8")
+    assert t.detect() == []
+    place(t, "c6")
+    assert t.in_sync and t.armed
+    lift(t, "f1")
+    place(t, "b5")
+    assert ucis(t.detect()) == ["f1b5"]
+
+
+def test_setup_matching_a_legal_move_is_ignored_until_synced():
+    target = chess.Board(PUZZLE_FEN)
+    t = tracker()
+    t.set_position(target)
+    # Set up the puzzle, but put the f1 bishop on c4 straight away: that's the puzzle + Bc4.
+    lift(t, "e2", "e7", "g1", "b8", "f1")
+    place(t, "e4", "e5", "f3", "c6", "c4")
+    assert not t.in_sync
+    assert t.detect() == []
+    # Fix it: back to f1 (now in sync and armed), then play Bc4 for real.
+    lift(t, "c4")
+    place(t, "f1")
+    assert t.armed
+    lift(t, "f1")
+    place(t, "c4")
+    assert ucis(t.detect()) == ["f1c4"]
+
+
+def test_new_position_already_on_the_board_is_armed_at_once():
+    t = tracker()
+    b = chess.Board()
+    t.set_position(b)
+    assert t.armed
+
+
 def test_illegal_placement_lights_both_squares():
     t = tracker()
     lift(t, "e2")

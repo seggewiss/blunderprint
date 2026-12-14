@@ -33,6 +33,7 @@ jobs:
       - name: Test
         run: |
           .venv\Scripts\python tools\fetch_stockfish.py
+          .venv\Scripts\python tools\fetch_maia.py
           .venv\Scripts\python -m pytest -m "not network"
       - name: Build
         run: .venv\Scripts\python tools\make_portable.py --zip

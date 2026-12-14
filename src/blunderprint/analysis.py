@@ -231,6 +231,37 @@ def evaluate(engine: chess.engine.SimpleEngine, board: chess.Board, limit: chess
     return int(score), list(info.get("pv", []))
 
 
+def cut_by_game_end(board: chess.Board, line: list[chess.Move]) -> bool:
+    """Whether a short line is short because the game ends at its end (mate, stalemate)."""
+    b = board.copy(stack=False)
+    for move in line:
+        if not b.is_legal(move):
+            return False
+        b.push(move)
+    return b.is_game_over()
+
+
+def search_moves(engine: chess.engine.SimpleEngine, board: chess.Board, moves: list[chess.Move],
+                 limit: chess.engine.Limit) -> dict[chess.Move, tuple[int, list[chess.Move]]]:
+    """Score (mover's view) and line (starting with the move) of each of these moves, from one search with a line
+    per move, so they compare fairly: searched separately, the noise between two searches can decide a close call."""
+    moves = list(dict.fromkeys(moves))
+    out: dict[chess.Move, tuple[int, list[chess.Move]]] = {}
+    for info in engine.analyse(board, limit, multipv=len(moves), root_moves=moves):
+        pv = list(info.get("pv", []))
+        if pv and "score" in info and pv[0] in moves:
+            out[pv[0]] = (int(info["score"].pov(board.turn).score(mate_score=MATE)), pv)
+    for move in moves:
+        after = board.copy()
+        after.push(move)
+        # An engine that ignores searchmoves or skips a line, or a second line cut short when the time ran out (its
+        # score is from an unfinished iteration too): search the position after the move
+        if move not in out or (len(out[move][1]) < 4 and not cut_by_game_end(after, out[move][1][1:])):
+            cp_white, pv = evaluate(engine, after, limit)
+            out[move] = (pov(cp_white, board.turn), [move, *pv])
+    return out
+
+
 def analyse_game(engine: chess.engine.SimpleEngine, pgn: str, user_color: str | None,
                  time_control: str | None, limit: chess.engine.Limit,
                  progress=None, cancelled=None) -> GameAnalysis:
@@ -342,6 +373,7 @@ def save(con: sqlite3.Connection, game_id: int, analysis: GameAnalysis, depth: i
                     [game_id] + cards)
     else:
         con.execute("DELETE FROM drill WHERE game_id=?", (game_id,))
+    con.execute("DELETE FROM drill_human WHERE game_id=?", (game_id,))  # worked out again from the new analysis
     for ply in cards:
         con.execute("INSERT OR IGNORE INTO drill(game_id, ply, due) VALUES (?,?,?)", (game_id, ply, db.today()))
     con.commit()
@@ -379,17 +411,122 @@ def analyse_and_store(con: sqlite3.Connection, engine: chess.engine.SimpleEngine
 INTERVALS = [1, 3, 7, 14, 30, 60]
 
 
-def check_attempt(engine: chess.engine.SimpleEngine, fen: str, move: chess.Move, best_uci: str | None,
-                  eval_before_white: int) -> tuple[bool, float, str]:
-    """Is `move` as good as the engine's best (within an inaccuracy)? Returns (ok, drop, line)."""
+ATTEMPT_LIMIT = chess.engine.Limit(depth=16, time=0.8)
+SAME_AS_BEST = 2.0  # win % : below this the move is as good as the engine's, not just good enough
+
+
+@dataclass
+class Attempt:
+    """How a drill answer compares with the card's solution (the human-best move, or else the engine's best),
+    both scored in the same search."""
+    ok: bool                 # counts as solved: no mistake, blunder, missed mate or missed tactic
+    drop: float              # winning chances lost against the solution (0..100)
+    verdict: str             # "best" | "good" | "game move" | "mistake" | "missed mate" | "allowed mate" | "missed tactic"
+    best_san: str = ""       # the solution
+    best_line: str = ""      # the line after the solution, as SAN from the position, starting with it
+    human: bool = False      # the solution is the human-best move (human.py), not Stockfish's first choice
+    line: str = ""           # the line after the player's move (opponent's best answer first)
+    cp_best: int = 0         # the mover's point of view
+    cp_played: int = 0
+    gained_best: int = 0     # material won along the engine's line, in pawns
+    gained_played: int = 0   # material won along the player's line, in pawns
+    why: str = ""            # in chess terms (explain.py): why the move fails, works, or why the solution is better
+    hint: str = ""           # after a miss: a nudge toward the solution that doesn't give it away
+    best_pv: list[chess.Move] = field(default_factory=list)    # from the position, starting with the solution
+    played_pv: list[chess.Move] = field(default_factory=list)  # from the position, starting with the player's move
+
+
+def material_name(n: int) -> str:
+    n = abs(n)
+    if n >= 9:
+        return "about a queen"
+    if n >= 5:
+        return "about a rook"
+    if n >= 3:
+        return "a piece"
+    if n == 2:
+        return "two pawns"
+    return "a pawn"
+
+
+def score_text(cp: int) -> str:
+    # python-chess scores a mate in N moves (not plies) as MATE - N
+    if cp >= MATE - 1000:
+        return f"mate in {max(1, MATE - cp)}"
+    if cp <= -(MATE - 1000):
+        return f"getting mated in {max(1, MATE + cp)}"
+    return f"{cp / 100:+.1f}"
+
+
+def keeps_text(cp: int) -> str:
+    """How the position stands after a move that counts, from the mover's point of view."""
+    w = win_pct(cp)
+    if w >= 80:
+        return "It keeps a winning position."
+    if w >= 60:
+        return "It keeps your advantage."
+    if w >= 40:
+        return "It keeps the balance."
+    return "It holds on as well as you can."
+
+
+def check_attempt(engine: chess.engine.SimpleEngine, fen: str, move: chess.Move, game_uci: str | None = None,
+                  limit: chess.engine.Limit = ATTEMPT_LIMIT, target_uci: str | None = None,
+                  before_cp: int | None = None) -> Attempt:
+    """Judge a drill answer like a coach, not like a 3500 engine: any move that isn't a mistake (10+ % winning
+    chances lost against the solution), doesn't miss a mate or a tactic, and isn't the game move counts.
+
+    The solution is target_uci, the card's human-best move (human.py), or else the engine's best move. It and the
+    player's move are scored in one search, so search noise can't decide between them. before_cp: the position's
+    score before the move (mover's view), so the reasons can say the position was already worse."""
+    from . import explain  # here: explain imports this module
+
     board = chess.Board(fen)
     color = board.turn
-    if best_uci and move.uci() == best_uci:
-        return True, 0.0, ""
-    board.push(move)
-    cp_white, pv = evaluate(engine, board, chess.engine.Limit(depth=16, time=0.8))
-    drop = max(0.0, win_pct(pov(eval_before_white, color)) - win_pct(pov(cp_white, color)))
-    return drop < INACCURACY, drop, board.variation_san(pv[:6]) if pv else ""
+    target = chess.Move.from_uci(target_uci) if target_uci else None
+    if target is None or not board.is_legal(target):
+        _cp, pv = evaluate(engine, board, limit)
+        target = pv[0] if pv else None
+    if target is None:  # no legal move: never a drill card
+        return Attempt(ok=False, drop=0.0, verdict="mistake")
+    scores = search_moves(engine, board, [target, move], limit)
+    cp_best, best_pv = scores[target]
+    cp_played, played_pv = scores[move]
+    a = Attempt(ok=True, drop=0.0, verdict="best", best_san=board.san(target), best_line=board.variation_san(best_pv[:6]),
+                human=target_uci is not None and target.uci() == target_uci, cp_best=cp_best, cp_played=cp_played,
+                best_pv=best_pv, played_pv=played_pv)
+    a.gained_best = max(material_swing(board, best_pv, color, 4, 10), material_swing(board, best_pv, color, 8, 12))
+    after = board.copy(stack=False)
+    after.push(move)
+    a.line = after.variation_san(played_pv[1:7]) if len(played_pv) > 1 else ""
+    a.gained_played = min(material_swing(board, played_pv, color, 4, 10), material_swing(board, played_pv, color, 8, 12))
+    if move == target and not (game_uci and move.uci() == game_uci):
+        a.line, a.gained_played = a.best_line, a.gained_best
+        a.why = explain.why_move(board, best_pv, cp_best, before_cp)
+        return a
+    a.drop = max(0.0, win_pct(a.cp_best) - win_pct(a.cp_played))
+    lost = a.gained_best - a.gained_played
+    still_winning = win_pct(a.cp_played) >= 90  # missing extra material when already winning easily is fine
+    if game_uci and move.uci() == game_uci:
+        a.ok, a.verdict = False, "game move"
+    elif a.cp_played <= -(MATE - 1000) < a.cp_best:
+        a.ok, a.verdict = False, "allowed mate"
+    elif a.cp_best >= MATE - 1000 and a.cp_played < MATE - 1000:  # a forced mate is never "good enough" to skip
+        a.ok, a.verdict = False, "missed mate"
+    elif a.drop >= MISTAKE:
+        a.ok, a.verdict = False, "mistake"
+    elif lost >= 2 and a.drop >= INACCURACY and not still_winning:
+        a.ok, a.verdict = False, "missed tactic"
+    else:
+        a.verdict = "best" if a.drop < SAME_AS_BEST else "good"
+    if not a.ok:
+        a.why = explain.why_miss(board, move, played_pv, a.cp_played, before=before_cp)
+        a.hint = explain.hint(board, best_pv, a.cp_best, played_pv, a.cp_played)
+    elif a.verdict == "best":
+        a.why = explain.why_move(board, played_pv, a.cp_played, before_cp)
+    else:
+        a.why = explain.why_better(board, best_pv, a.cp_best, played_pv, a.cp_played, before_cp)
+    return a
 
 
 def schedule(con: sqlite3.Connection, game_id: int, ply: int, success: bool) -> str:

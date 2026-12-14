@@ -20,12 +20,17 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import db, plan
+from .. import db, plan, resources
 from .charts import card
+
+FIT_REQUEST = ("Fit my weekly plan to my books and courses list. Use them where they fit, starting from where I "
+               "am in each, leave out anything marked 'not for now', and replace tasks that still point to books I "
+               "don't have or don't want. Propose the plan changes.")
 
 
 class PlanTab(QWidget):
     dataChanged = Signal()
+    askCoach = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -60,7 +65,41 @@ class PlanTab(QWidget):
         buttons.addStretch(1)
         buttons.addWidget(reset)
         l.addLayout(buttons)
-        root.addWidget(c, 3)
+        left = QVBoxLayout()
+        left.setSpacing(16)
+        left.addWidget(c, 3)
+
+        bc, bl = card("Books and courses", "What you own and how far you are. The coach builds your plan on these; "
+                                           "set a book to 'Not for now' and it leaves it out.")
+        self.res_table = QTableWidget(0, 5)
+        self.res_table.setHorizontalHeaderLabels(["Title", "Author", "Kind", "Status", "Where I am / notes"])
+        self.res_table.verticalHeader().hide()
+        self.res_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.res_table.setWordWrap(True)
+        rh = self.res_table.horizontalHeader()
+        rh.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        rh.setStretchLastSection(True)
+        self.res_table.setMinimumHeight(130)
+        self.res_table.itemChanged.connect(self._res_item_changed)
+        bl.addWidget(self.res_table, 1)
+        rb = QHBoxLayout()
+        res_add = QPushButton("Add")
+        res_add.clicked.connect(self._res_add)
+        res_del = QPushButton("Delete selected")
+        res_del.clicked.connect(self._res_delete)
+        rb.addWidget(res_add)
+        rb.addWidget(res_del)
+        rb.addStretch(1)
+        fit = QPushButton("Ask the coach to fit my plan to these")
+        fit.setObjectName("primary")
+        fit.setToolTip("Starts a new conversation in the Coach tab. The coach proposes plan changes; "
+                       "nothing changes until you press Apply.")
+        fit.clicked.connect(lambda: self.askCoach.emit(FIT_REQUEST))
+        rb.addWidget(fit)
+        bl.addLayout(rb)
+        left.addWidget(bc, 1)
+
+        root.addLayout(left, 3)
 
         right = QVBoxLayout()
         right.setSpacing(16)
@@ -139,6 +178,64 @@ class PlanTab(QWidget):
         self.phase.setCurrentIndex(max(0, self.phase.findData(phase_no)))
         self.phase.blockSignals(False)
         self._fill_milestones()
+        self._fill_resources()
+
+    # ------------------------------------------------------------------ books and courses
+    def _fill_resources(self) -> None:
+        self._loading = True
+        rows = resources.all_rows(db.db())
+        self.res_table.setRowCount(len(rows))
+        for i, r in enumerate(rows):
+            for col, field in ((0, "title"), (1, "author"), (4, "progress")):
+                item = QTableWidgetItem(r[field] or "")
+                item.setData(Qt.ItemDataRole.UserRole, (r["id"], field))
+                item.setToolTip(r[field] or "")
+                self.res_table.setItem(i, col, item)
+            for col, field, choices in ((2, "kind", resources.KINDS), (3, "status", resources.STATUSES)):
+                box = QComboBox()
+                box.addItems(choices)
+                box.setCurrentText(r[field])
+                box.currentTextChanged.connect(lambda v, rid=r["id"], field=field: self._res_update(rid, field, v))
+                self.res_table.setCellWidget(i, col, box)
+        if rows and self.res_table.columnWidth(0) < 160:
+            self.res_table.setColumnWidth(0, 200)
+            self.res_table.setColumnWidth(3, 140)
+        self.res_table.resizeRowsToContents()
+        self._loading = False
+
+    def _res_update(self, resource_id: int, field: str, value: str) -> bool:
+        if self._loading:
+            return False
+        try:
+            resources.update(db.db(), resource_id, field, value)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Books and courses", str(exc))
+            self._fill_resources()
+            return False
+        return True  # no dataChanged: nothing else shows the list (the coach reads it when it runs)
+
+    def _res_item_changed(self, item: QTableWidgetItem) -> None:
+        data = item.data(Qt.ItemDataRole.UserRole)
+        if data and not self._loading:
+            self._res_update(data[0], data[1], item.text())
+
+    def _res_add(self) -> None:
+        resources.add(db.db(), "New book or course")
+        self._fill_resources()
+        last = self.res_table.rowCount() - 1
+        self.res_table.scrollToBottom()
+        item = self.res_table.item(last, 0)
+        if item is not None:
+            self.res_table.editItem(item)
+
+    def _res_delete(self) -> None:
+        rows = sorted({i.row() for i in self.res_table.selectedIndexes()})
+        items = [self.res_table.item(r, 0) for r in rows]
+        ids = [i.data(Qt.ItemDataRole.UserRole)[0] for i in items if i is not None]
+        if not ids:
+            return
+        resources.delete(db.db(), ids)
+        self._fill_resources()
 
     def _update_total(self) -> None:
         con = db.db()

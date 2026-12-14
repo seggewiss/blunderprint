@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
     QCheckBox,
+    QComboBox,
     QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
@@ -25,7 +26,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import __version__, analysis, coach, db, lichess
+from .. import __version__, analysis, coach, db, human, lichess
 from .charts import card
 from .eboard_link import available as eboard_available
 from .eboard_link import controller as eboard_controller
@@ -147,6 +148,18 @@ class SettingsTab(QWidget):
         f.addRow("Max time per position", self.movetime)
         f.addRow("CPU threads", self.threads)
         f.addRow("", self.auto)
+        self.human_level = QComboBox()
+        self.human_level.addItem(f"Automatic: your rating + {human.LEVEL_ABOVE}", "auto")
+        for lv in human.LEVELS:
+            self.human_level.addItem(f"Players of about {lv}", str(lv))
+        self.human_level.setToolTip("A drill card's solution is the best move players of this rating find (Maia), "
+                                    "not Stockfish's first choice.")
+        self.human_level.currentIndexChanged.connect(lambda _i: self._human_status())
+        f.addRow("Drill solutions", self.human_level)
+        self.human_label = QLabel()
+        self.human_label.setObjectName("muted")
+        self.human_label.setWordWrap(True)
+        f.addRow("", self.human_label)
         l.addLayout(f)
         re = QPushButton("Re-analyse all games with these settings")
         re.clicked.connect(self._reanalyse)
@@ -257,6 +270,8 @@ class SettingsTab(QWidget):
         self.movetime.setValue(float(db.get("movetime") or 1.0))
         self.threads.setValue(int(db.get("threads") or 0))
         self.auto.setChecked(db.get("auto_analyze") == "1")
+        self.human_level.setCurrentIndex(max(0, self.human_level.findData(db.get("human_level"))))
+        self._human_status()
         self._eboard_status()
         self.about.setPlainText(db.get("coach_about"))
         self.coach_auto.setChecked(db.get("coach_auto") == "1")
@@ -281,6 +296,22 @@ class SettingsTab(QWidget):
         self.engine_status.setText(f"Using: {found}" if found else
                                    "No engine found. Put stockfish.exe in the 'engines' folder or browse to one.")
 
+    def _human_status(self) -> None:
+        choice = self.human_level.currentData() or "auto"
+        level = human.level_for(db.db(), choice)
+        self.human_level.setEnabled(level is not None)
+        if level is None:
+            self.human_label.setText("Maia isn't installed, so a drill card's solution is Stockfish's first choice. "
+                                     "From a source checkout: python tools/fetch_maia.py")
+            return
+        if choice == "auto":
+            rating = human.player_rating(db.db())
+            basis = f"your recent rating is {rating}" if rating else "no rated games yet"
+        else:
+            basis = "chosen here"
+        self.human_label.setText(f"Solutions are moves players of about {level} find ({basis}), from the Maia network "
+                                 f"in Leela Chess Zero: {human.find_lc0()}")
+
     def _browse(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Choose a UCI engine", "", "Programs (*.exe);;All files (*)")
         if path:
@@ -299,6 +330,7 @@ class SettingsTab(QWidget):
         db.put("movetime", str(self.movetime.value()))
         db.put("threads", str(self.threads.value() or ""))
         db.put("auto_analyze", "1" if self.auto.isChecked() else "0")
+        db.put("human_level", self.human_level.currentData() or "auto")
         db.put("coach_about", self.about.toPlainText().strip())
         db.put("coach_auto", "1" if self.coach_auto.isChecked() else "0")
         db.put("claude_path", self.cli_path.text().strip().strip('"'))

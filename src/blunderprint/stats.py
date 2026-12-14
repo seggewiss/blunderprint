@@ -5,6 +5,8 @@ import datetime as dt
 import sqlite3
 from collections import Counter, defaultdict
 
+from . import human
+
 PIECES = ("queen", "rook", "bishop", "knight", "pawn")
 
 
@@ -178,9 +180,10 @@ def area_minutes(con: sqlite3.Connection, days: int = 28) -> Counter:
 def drill_due(con: sqlite3.Connection) -> int:
     """Due drill cards: own mistakes plus missed Lichess puzzles."""
     today = dt.date.today().isoformat()
+    hide = f" AND NOT {human.SET_ASIDE}" if human.level_for(con) is not None else ""
     own = con.execute(
-        """SELECT COUNT(*) FROM drill d JOIN games g ON g.id = d.game_id
-           WHERE d.due <= ? AND g.user_color IS NOT NULL""",
+        f"""SELECT COUNT(*) FROM drill d JOIN games g ON g.id = d.game_id
+            WHERE d.due <= ? AND g.user_color IS NOT NULL{hide}""",
         (today,),
     ).fetchone()[0]
     return own + con.execute("SELECT COUNT(*) FROM puzzle_drill WHERE due <= ?", (today,)).fetchone()[0]

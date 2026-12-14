@@ -8,6 +8,8 @@ src/blunderprint/
 ├── db.py            SQLite schema, migrations, settings, data folder (and the one-time Chess Trainer import)
 ├── pgnio.py         PGN parsing; chess.com and Lichess game downloads
 ├── analysis.py      Stockfish analysis: win chances, judgements, mistake categories, drill cards
+├── human.py         Maia in lc0: the moves humans play; each drill card's human-best move, or set aside
+├── explain.py       Drill reasons in chess terms: hanging pieces, forks, pins, mate threats, what a line wins
 ├── stats.py         Statistics for the Progress and Today tabs
 ├── plan.py          Default weekly plan, milestones, mistake categories and the advice for each
 ├── lichess.py       Lichess API: OAuth (PKCE), puzzles, Board API games, game export
@@ -50,6 +52,11 @@ file copy, which would miss changes still waiting in the `-wal` file.
    chances (`win_pct`, the Lichess formula). The category comes from what the engine's lines do to material in the
    next few moves, the game phase, and the clock.
 3. `analysis.save` stores the moves and turns each of the player's mistakes and blunders into a drill card.
+   Then `human.prepare` works out each card's solution: Maia (one node in lc0, so raw move probabilities)
+   lists the moves players of the card's level consider, and one Stockfish search with a line per move picks
+   the best of them. A card whose only clear improvement is an engine move gets a `drill_human` row with no move:
+   it's set aside. The analysis worker does this in the background; the Drill tab does it for any card it shows
+   without one. Without lc0 and Maia, the solution is Stockfish's first choice.
 4. `stats` and the Today tab pick the most frequent category in the last 20 analysed games (blunders count
    double) and map it, through `plan.FOCUS`, to advice and Lichess puzzle themes.
 

@@ -5,9 +5,19 @@ from __future__ import annotations
 import chess
 from PySide6.QtCore import Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QCursor, QDesktopServices, QKeySequence, QShortcut
-from PySide6.QtWidgets import QApplication, QCheckBox, QComboBox, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
+)
 
-from .. import analysis, db, lichess, plan, puzzles
+from .. import analysis, coach, db, explain, human, lichess, plan, puzzles
 from . import theme
 from .board import BEST_ARROW, PLAYED_ARROW, Arrow, BoardWidget
 from .charts import card
@@ -19,10 +29,13 @@ PUZZLE_FILTER = "Missed Lichess puzzles"
 class DrillTab(QWidget):
     openGame = Signal(int, int)
     dataChanged = Signal()
+    askCoach = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.engine = None
+        self.maia: human.Maia | None = None
+        self.level: int | None = None  # the Maia level of the solutions; None: Stockfish's first choice
         self.cards: list[dict] = []
         self.current: dict | None = None
         self.answered = False
@@ -69,12 +82,18 @@ class DrillTab(QWidget):
         self.context.setWordWrap(True)
         self.feedback = QLabel()
         self.feedback.setWordWrap(True)
-        self.feedback.setTextFormat(Qt.RichText)
-        self.feedback.setMinimumHeight(90)
-        self.feedback.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+        self.feedback.setTextFormat(Qt.TextFormat.RichText)
+        self.feedback.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        self.feedback.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        # The reasons can be long: they scroll inside the card, which takes the column's free height
+        feedback_area = QScrollArea()
+        feedback_area.setWidgetResizable(True)
+        feedback_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        feedback_area.setMinimumHeight(90)
+        feedback_area.setWidget(self.feedback)
         lay2.addWidget(self.prompt)
         lay2.addWidget(self.context)
-        lay2.addWidget(self.feedback)
+        lay2.addWidget(feedback_area, 1)
         buttons = QHBoxLayout()
         self.btn_solution = QPushButton("Show solution")
         self.btn_solution.clicked.connect(self._give_up)
@@ -89,22 +108,23 @@ class DrillTab(QWidget):
             self._next_keys.append(sc)
         self.btn_game = QPushButton("Open the game")
         self.btn_game.clicked.connect(self._open_source)
-        for b in (self.btn_solution, self.btn_next, self.btn_game):
+        self.btn_coach = QPushButton("Ask the coach why")
+        self.btn_coach.setToolTip("Opens a coach chat about this position: your move against Stockfish's.")
+        self.btn_coach.clicked.connect(lambda: self.askCoach.emit(self._coach_question))
+        self.btn_coach.hide()
+        self._coach_question = ""
+        for b in (self.btn_solution, self.btn_next, self.btn_game, self.btn_coach):
             buttons.addWidget(b)
         buttons.addStretch(1)
         lay2.addLayout(buttons)
-        side.addWidget(c2)
+        side.addWidget(c2, 1)
 
         c3, lay3 = card("How it works")
-        how = QLabel("Every mistake and blunder from your analysed games becomes a card. Find a move that's as "
-                     "good as the engine's: same evaluation, or within a few percent of winning chances. "
-                     "Every Lichess puzzle you miss in the Puzzles tab becomes a card too: solve the whole line again. "
-                     "Solved cards come back after 1, 3, 7, 14, 30 and 60 days. Missed cards come back tomorrow.")
-        how.setWordWrap(True)
-        how.setObjectName("muted")
-        lay3.addWidget(how)
+        self.how = QLabel()
+        self.how.setWordWrap(True)
+        self.how.setObjectName("muted")
+        lay3.addWidget(self.how)
         side.addWidget(c3)
-        side.addStretch(1)
         root.addLayout(side, 2)
 
     # ------------------------------------------------------------------ cards
@@ -112,15 +132,21 @@ class DrillTab(QWidget):
         """Reload the cards. An answered card stays on screen until Next card (or a filter change, advance=True):
         the app refreshes this tab by itself after every answer, and that must not skip past the solution."""
         con = db.db()
+        self.level = human.level_for(con)
+        if self.level is not None:
+            human.forget_other_levels(con, self.level)
+        self._how_text()
         filt = self.category.currentText() if self.category.currentIndex() > 0 else None
         cards: list[dict] = []
         if filt != PUZZLE_FILTER:
             q = """SELECT d.*, m.fen_before, m.san, m.uci, m.best_uci, m.best_san, m.best_line, m.reply_line,
-                          m.eval_before, m.judgement, COALESCE(m.user_category, m.category) AS cat, m.color,
+                          m.eval_before, m.eval_after, m.judgement, COALESCE(m.user_category, m.category) AS cat, m.color,
                           g.date, g.opponent, g.white, g.black
                    FROM drill d JOIN moves m ON m.game_id = d.game_id AND m.ply = d.ply
                    JOIN games g ON g.id = d.game_id
                    WHERE g.user_color IS NOT NULL"""
+            if self.level is not None:
+                q += f" AND NOT {human.SET_ASIDE}"
             params: list = []
             if not self.all_cards.isChecked():
                 q += " AND d.due <= ?"
@@ -145,19 +171,76 @@ class DrillTab(QWidget):
         key = cur["key"] if cur is not None else None
         in_list = any(c["key"] == key for c in self.cards)
         if cur is None or (not self.answered and not in_list):
-            self._show(self.cards[0] if self.cards else None)
+            self._show(self._first_ready(self.cards))
         elif self.answered and advance:  # the next card, not the one just answered unless it's the only one left
             rest = [c for c in self.cards if c["key"] != key]
-            self._show((rest or self.cards or [None])[0])
+            self._show(self._first_ready(rest) or self._first_ready(self.cards))
+
+    def _how_text(self) -> None:
+        if self.level is not None:
+            solution = (f"The solution is the best move a player of about {self.level} would find: Maia, a network "
+                        "trained on millions of human games, says which moves those players look at (plus every "
+                        "check and capture), and Stockfish says which of them is best. Any move about as good "
+                        "counts: anything that isn't a mistake, doesn't miss a mate or a tactic, and isn't the "
+                        "game move. Cards where only an engine finds the fix are set aside. ")
+        else:
+            solution = ("Find a good move: anything that isn't a mistake, doesn't miss a mate or a tactic, and isn't "
+                        "the game move counts. If Stockfish has something better, it tells you what. ")
+        solution += ("Every answer says why, in chess terms: what your move attacks or leaves hanging, what the "
+                     "opponent answers, and what that line wins or loses. ")
+        self.how.setText("Every mistake and blunder from your analysed games becomes a card. " + solution
+                         + "Every Lichess puzzle you miss in the Puzzles tab becomes a card too: solve the whole line "
+                           "again. Solved cards come back after 1, 3, 7, 14, 30 and 60 days. Missed cards come back "
+                           "tomorrow.")
+
+    def _first_ready(self, cards: list[dict]) -> dict | None:
+        """The first of these cards that has a solution a human finds (working it out if needed)."""
+        for c in cards:
+            if self._ready(c):
+                return c
+        return None
+
+    def _ready(self, c: dict) -> bool:
+        """Find the card's human-best move (stored in c['human']). False: only an engine finds the fix, so the card
+        is set aside and leaves the list."""
+        c["human"] = None
+        if c["kind"] != "game" or self.level is None:
+            return True
+        con = db.db()
+        row = human.stored(con, c["game_id"], c["ply"], self.level)
+        if row is None:
+            QApplication.setOverrideCursor(QCursor(Qt.CursorShape.WaitCursor))
+            try:
+                if self.maia is None or self.maia.level != self.level:
+                    if self.maia is not None:
+                        self.maia.quit()
+                    self.maia = None
+                    self.maia = human.Maia(self.level)
+                human.prepare(con, self._engine(), self.maia, c["game_id"], c["ply"])
+            except Exception as exc:  # no engine or lc0 trouble: the card falls back to Stockfish's first choice
+                c["human_error"] = f"Couldn't work out which move a human would find ({exc}), so Stockfish's counts."
+                return True
+            finally:
+                QApplication.restoreOverrideCursor()
+            row = human.stored(con, c["game_id"], c["ply"], self.level)
+        if row is not None and row["uci"] is None:
+            self.cards = [x for x in self.cards if x["key"] != c["key"]]
+            self._update_counter()
+            return False
+        c["human"] = dict(row) if row is not None else None
+        return True
 
     def _update_counter(self) -> None:
         con = db.db()
-        own = con.execute("SELECT COUNT(*) FROM drill WHERE due <= ?", (db.today(),)).fetchone()[0]
+        hide = f" AND NOT {human.SET_ASIDE}" if self.level is not None else ""
+        own = con.execute(f"SELECT COUNT(*) FROM drill d WHERE due <= ?{hide}", (db.today(),)).fetchone()[0]
         missed = puzzles.due_count(con)
-        total = (con.execute("SELECT COUNT(*) FROM drill").fetchone()[0]
+        total = (con.execute(f"SELECT COUNT(*) FROM drill d WHERE 1{hide}").fetchone()[0]
                  + con.execute("SELECT COUNT(*) FROM puzzle_drill").fetchone()[0])
         due = f"{own + missed} due today" + (f" ({own} own mistakes, {missed} missed puzzles)" if missed else "")
-        self.counter.setText(f"{due} · {total} cards in total · this session: "
+        aside = human.set_aside_count(con) if self.level is not None else 0
+        aside_text = f" · {aside} set aside (only an engine finds the fix)" if aside else ""
+        self.counter.setText(f"{due} · {total} cards in total{aside_text} · this session: "
                              f"{self.session[0]} of {self.session[1]} solved")
 
     def _set_answered(self, answered: bool) -> None:
@@ -180,6 +263,7 @@ class DrillTab(QWidget):
         self._set_answered(False)
         self._missed = False
         self.feedback.setText("")
+        self.btn_coach.hide()
         if c is None:
             self.board.interactive = False
             self.board.set_position(chess.Board())
@@ -205,10 +289,56 @@ class DrillTab(QWidget):
         self.board.interactive = True
         self.board.set_position(board, None, [], orientation=board.turn)
         who = "White" if board.turn == chess.WHITE else "Black"
-        self.prompt.setText(f"{who} to move. Find a better move than the game.")
+        self.prompt.setText(f"{who} to move. Find a good move, better than the game's.")
         opp = c["opponent"] or f"{c['white']} – {c['black']}"
         self.context.setText(f"From your game vs {opp} ({c['date']}), move {c['ply'] // 2 + 1}. "
                              f"In the game you played {c['san']} ({c['judgement']}). Category: {c['cat']}.")
+        if c.get("human_error"):
+            self.feedback.setText(f"<span style='color:{theme.TEXT_2}'>{c['human_error']}</span>")
+
+    def _solution(self, c: dict) -> tuple[str | None, str, str]:
+        """The card's solution: (uci, SAN, line), the human-best move when there is one."""
+        h = c.get("human")
+        if h and h["uci"]:
+            return h["uci"], h["san"], h["line"]
+        return c["best_uci"], c["best_san"], c["best_line"]
+
+    def _engine_note(self, c: dict, played_uci: str | None = None) -> str:
+        """A line on Stockfish's own first choice when it's a move the level's players wouldn't look at."""
+        h = c.get("human")
+        if not h or not h["uci"] or not c["best_uci"] or c["best_uci"] in (h["uci"], played_uci):
+            return ""
+        considered = {item.split(":")[0] for item in (h["considered"] or "").split(",")}
+        if c["best_uci"] in considered:
+            return ""
+        return (f"<br><span style='color:{theme.TEXT_2}'>Stockfish's own first choice is {c['best_san']}, a move few "
+                f"players of about {h['level']} would look at. You don't need to find moves like that here.</span>")
+
+    @staticmethod
+    def _before(c: dict, board: chess.Board) -> int | None:
+        """The position's score before the move, for the player (from the game's analysis)."""
+        return analysis.pov(c["eval_before"], board.turn) if c.get("eval_before") is not None else None
+
+    def _position(self, c: dict, board: chess.Board, san: str | None = None, cp: int | None = None,
+                  best: bool = False, game: bool = True) -> str:
+        """How things stood before the move, what the player's move did to that, and what the game move did:
+        a 'Correct' answer in a lost position is still the best there is."""
+        before = self._before(c, board)
+        if before is None:
+            return ""
+        text = explain.before_move(board, before)
+        if san is not None and cp is not None:
+            change = analysis.win_pct(cp) - analysis.win_pct(before)
+            same = explain.standing(cp) == explain.standing(before)
+            if abs(change) < (analysis.INACCURACY if same else 2):  # noise across a boundary still 'keeps it'
+                text += f" {san} keeps it there ({analysis.score_text(cp)})"
+                text += ", about the best this position allows." if best else "."
+            else:
+                text += f" {san} {'improves it to' if change > 0 else 'makes it'} {analysis.score_text(cp)}."
+        if game and c.get("eval_after") is not None and san != c["san"]:
+            game_cp = analysis.pov(c["eval_after"], board.turn)
+            text += f" In the game, {c['san']} made it {analysis.score_text(game_cp)}."
+        return f"<br><b>The position:</b> {text}"
 
     def _open_source(self) -> None:
         c = self.current
@@ -236,10 +366,12 @@ class DrillTab(QWidget):
             return
         board = chess.Board(c["fen_before"])
         san = board.san(move)
-        QApplication.setOverrideCursor(QCursor(Qt.WaitCursor))
+        target, _sol_san, _sol_line = self._solution(c)
+        QApplication.setOverrideCursor(QCursor(Qt.CursorShape.WaitCursor))
         try:
-            ok, drop, line = analysis.check_attempt(self._engine(), c["fen_before"], move, c["best_uci"],
-                                                    c["eval_before"])
+            a = analysis.check_attempt(self._engine(), c["fen_before"], move, c["uci"],
+                                       target_uci=target if c.get("human") else None,
+                                       before_cp=self._before(c, board))
         except Exception as exc:
             QApplication.restoreOverrideCursor()
             self.feedback.setText(f"Couldn't check the move: {exc}")
@@ -247,23 +379,55 @@ class DrillTab(QWidget):
         QApplication.restoreOverrideCursor()
         after = board.copy()
         after.push(move)
-        if ok:
+        why = f"<br><b>Why {san}:</b> {a.why}" if a.why else ""
+        if a.ok and a.verdict == "best":
+            same = move.uci() == (board.parse_san(a.best_san).uci() if a.best_san else "")
+            whose = "the solution" if a.human else "Stockfish's"
             self._finish(True, f"<span style='color:{theme.GOOD_TEXT}'><b>Correct: {san}</b></span>"
-                         + ("" if move.uci() == c["best_uci"] else f" is as good as the engine's {c['best_san']}.")
-                         + f"<br>Engine line: {c['best_line']}", after, move)
+                         + ("" if same else f" is as good as {whose} {a.best_san}.")
+                         + self._position(c, board, san, a.cp_played, best=True) + why
+                         + self._engine_note(c, move.uci()), after, move)
+        elif a.ok:
+            better = (f"Better still: <b>{a.best_san}</b>, a move players of about {c['human']['level']} find"
+                      if a.human else f"Stockfish prefers <b>{a.best_san}</b>")
+            self._finish(True, f"<span style='color:{theme.GOOD_TEXT}'><b>Good move: {san} counts.</b></span> "
+                         f"{better}." + self._position(c, board, san, a.cp_played)
+                         + (f"<br><b>Why {a.best_san} is better:</b> {a.why}" if a.why else "")
+                         + self._engine_note(c, move.uci()), after, move)
         else:
-            if move.uci() == c["uci"]:
-                why = "That's the move from the game."
-            else:
-                why = f"It costs {drop:.0f}% winning chances."
-            if line:
-                why += f" Opponent's best answer: {line}"
-            self.feedback.setText(f"<span style='color:{theme.SERIOUS}'><b>{san} isn't it.</b></span> {why}<br>"
-                                  "Try again, or press Show solution.")
-            self.board.set_position(after, move, [])
+            lead = "That's the move from the game. " if a.verdict == "game move" else ""
+            hint = f"<br><b>Hint:</b> {a.hint}" if a.hint else ""
+            self.feedback.setText(f"<span style='color:{theme.SERIOUS}'><b>{san} isn't it.</b></span> {lead}"
+                                  f"{self._position(c, board)}{why}{hint}<br>Try again, or press Show solution.")
+            arrows = []
+            if len(a.played_pv) > 1 and after.is_legal(a.played_pv[1]):  # the opponent's answer
+                arrows.append(Arrow(a.played_pv[1].from_square, a.played_pv[1].to_square, PLAYED_ARROW))
+            self.board.set_position(after, move, arrows)
             self.board.interactive = False
-            QTimer.singleShot(1600, self._reset_position)
+            QTimer.singleShot(3000, self._reset_position)
             self._missed = True
+        self._offer_coach(board, san, a)
+
+    def _offer_coach(self, board: chess.Board, san: str, a: analysis.Attempt, game_move: bool = False) -> None:
+        """A button that asks the AI coach to talk the position through (only when a coach is set up). The question
+        carries the engine's lines and what the app read off the board, so the coach explains real chess."""
+        if not coach.has_credentials():
+            return
+        solution = (f"the best move a player of about {self.level} would find is {a.best_san}" if a.human
+                    else f"Stockfish's best move is {a.best_san}")
+        mine = "In the game I played" if game_move else "I tried"
+        before = self._before(self.current, board) if self.current is not None else None
+        context = (f"Before the move the eval was {analysis.score_text(before)} for me, and "
+                   f"{explain.balance(board, board.turn)}. " if before is not None else "")
+        self._coach_question = (
+            f"Drill position (FEN {board.fen()}), {'White' if board.turn == chess.WHITE else 'Black'} to move. "
+            f"{context}"
+            f"{mine} {san}; {solution}. Line after {a.best_san}: {board.variation_san(a.best_pv[:10])} "
+            f"(eval {analysis.score_text(a.cp_best)} for me). Line after {san}: {board.variation_san(a.played_pv[:10])} "
+            f"(eval {analysis.score_text(a.cp_played)}). What the app read off the board: {a.why} "
+            f"In plain words for a club player: what is going on in this position, why is {a.best_san} better than "
+            f"{san}, and what should I look for next time to find it myself?")
+        self.btn_coach.show()
 
     def _reset_position(self) -> None:
         if self.current is not None and not self.answered and self.current["kind"] == "game":
@@ -279,15 +443,35 @@ class DrillTab(QWidget):
             self.player.show_solution()  # ends in _puzzle_finished(False)
             return
         board = chess.Board(c["fen_before"])
-        best = chess.Move.from_uci(c["best_uci"]) if c["best_uci"] else None
+        sol_uci, sol_san, sol_line = self._solution(c)
+        best = chess.Move.from_uci(sol_uci) if sol_uci else None
         played = chess.Move.from_uci(c["uci"])
         arrows = [Arrow(played.from_square, played.to_square, PLAYED_ARROW)]
         if best:
             arrows.append(Arrow(best.from_square, best.to_square, BEST_ARROW))
         self.board.set_position(board, None, arrows)
-        self._finish(False, f"Solution: <b>{c['best_san']}</b>. Engine line: {c['best_line']}<br>"
-                     f"In the game, {c['san']} allowed: {c['reply_line'] or '–'}<br>"
-                     "This card comes back tomorrow.", None, None)
+        who = f" (the best move a player of about {c['human']['level']} would find)" if c.get("human") else ""
+        # One search for both moves, so both can be explained in chess terms
+        QApplication.setOverrideCursor(QCursor(Qt.CursorShape.WaitCursor))
+        before = self._before(c, board)
+        try:
+            a = analysis.check_attempt(self._engine(), c["fen_before"], played, c["uci"], target_uci=sol_uci,
+                                       before_cp=before)
+        except Exception:
+            a = None
+        finally:
+            QApplication.restoreOverrideCursor()
+        if a is not None:
+            solution = explain.why_move(board, a.best_pv, a.cp_best, before)
+            game = explain.why_miss(board, played, a.played_pv, a.cp_played, best=a.best_pv[0] if a.best_pv else None,
+                                    before=before)
+            html = (f"Solution: <b>{a.best_san}</b>{who}.{self._position(c, board, a.best_san, a.cp_best, best=True, game=False)}"
+                    f"<br><b>Why {a.best_san}:</b> {solution}<br><b>In the game, {c['san']}:</b> {game}<br>")
+            self._offer_coach(board, c["san"], a, game_move=True)
+        else:
+            html = (f"Solution: <b>{sol_san}</b>{who}. Line: {sol_line}<br>"
+                    f"In the game, {c['san']} allowed: {c['reply_line'] or '–'}<br>")
+        self._finish(False, html + "This card comes back tomorrow." + self._engine_note(c), None, None)
 
     def _puzzle_finished(self, clean: bool) -> None:
         c = self.current
@@ -354,3 +538,6 @@ class DrillTab(QWidget):
             except Exception:
                 pass
             self.engine = None
+        if self.maia is not None:
+            self.maia.quit()
+            self.maia = None

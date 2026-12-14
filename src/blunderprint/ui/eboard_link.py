@@ -382,6 +382,8 @@ class EBoardController(QObject):
             return f"copy the lit move onto the board ({chess.square_name(lm.from_square)}–" \
                    f"{chess.square_name(lm.to_square)})"
         names = ", ".join(chess.square_name(s) for s in sorted(diff))
+        if not self.tracker.armed:
+            return f"finish setting up the position ({names} still differ); moves count once it matches"
         return f"board differs from the screen on {names}"
 
     def status_line(self) -> str:

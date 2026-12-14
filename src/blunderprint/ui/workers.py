@@ -6,7 +6,7 @@ import traceback
 
 from PySide6.QtCore import QThread, Signal
 
-from .. import analysis, db, lichess, pgnio
+from .. import analysis, db, human, lichess, pgnio
 
 
 class AnalysisWorker(QThread):
@@ -19,6 +19,7 @@ class AnalysisWorker(QThread):
         self._queue = list(dict.fromkeys(game_ids))
         self._lock = threading.Lock()
         self._cancel = False
+        self._maia: human.Maia | None = None
         self.done = 0
 
     def add(self, game_ids) -> None:
@@ -69,13 +70,37 @@ class AnalysisWorker(QThread):
                         traceback.print_exc()
                     self.done += 1
                     self.gameDone.emit(gid)
+                if not self._cancel:
+                    self._prepare_drill(con, engine)
             finally:
                 try:
                     engine.quit()
                 except Exception:
                     pass
+                if self._maia is not None:
+                    self._maia.quit()
         finally:
             con.close()
+
+    def _prepare_drill(self, con, engine) -> None:
+        """Work out the human-best move of every drill card that has none yet, so the Drill tab needn't wait.
+        Never fails the analysis: a card left out here is worked out when the Drill shows it."""
+        level = human.level_for(con)
+        if level is None:
+            return
+        human.forget_other_levels(con, level)
+        cards = human.unprepared(con, level)
+        try:
+            for i, (gid, ply) in enumerate(cards):
+                if self._cancel:
+                    return
+                self.progress.emit("Finding the moves a human would play in your drill cards",
+                                   int(100 * i / len(cards)))
+                if self._maia is None:
+                    self._maia = human.Maia(level)
+                human.prepare(con, engine, self._maia, gid, ply)
+        except Exception:
+            traceback.print_exc()
 
 
 class SyncWorker(QThread):
