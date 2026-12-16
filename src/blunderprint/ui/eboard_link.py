@@ -10,6 +10,7 @@ import traceback
 import weakref
 
 import chess
+import shiboken6
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from .. import db, eboard
@@ -315,6 +316,9 @@ class EBoardController(QObject):
             pass
 
     def _choose_target(self) -> None:
+        # A Python wrapper can outlive its widget (a closed game window, an earlier main window): skip and forget those
+        for b in [b for b in self.boards if not shiboken6.isValid(b)]:
+            self.boards.discard(b)
         shown = [b for b in self.boards if b.follow_eboard and b.isVisible()]
         shown.sort(key=lambda b: not b.interactive)  # prefer the one waiting for a move
         target = shown[0] if shown else None

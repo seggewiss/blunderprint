@@ -37,6 +37,11 @@ All notable changes to Blunderprint are listed here. The format follows
   a backlog spreads over the next days) and the week goal. Your cards keep their due dates.
 - Today shows less text: each task's length ("25 min") stands apart from its *Start timer* button, and a
   running timer reads "12:40 left" with Pause and Resume.
+- The Plan has three tabs: Week, Milestones and Books and courses. The week reads as a list by day, with each
+  task's length and the first sentence of what to do; choose a task to change it in a panel beside the list
+  instead of in table cells. Day tiles show the minutes per day. Deleting a task and *Reset to the recommended
+  plan* show *Undo* instead of asking first. Ctrl N adds a task.
+- Milestones show one phase at a time with a progress bar; *Make this my phase* replaces the phase menu.
 - The coach's weekly review moved to Progress > Coach review.
 - Drill cards from your games no longer ask for engine moves. A card's solution is the best move a player
   about 200 points stronger than you would find. [Maia](https://maiachess.com), a network trained on human

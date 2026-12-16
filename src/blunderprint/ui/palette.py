@@ -229,6 +229,11 @@ KEYMAP: list[tuple[str, list[tuple[str, str]]]] = [
     ("Puzzles", [
         ("Next puzzle", "Enter"),
     ]),
+    ("In the plan", [
+        ("Add a task", "Ctrl N"),
+        ("Go through the tasks", "↑ ↓"),
+        ("Delete the task", "Del"),
+    ]),
 ]
 
 
@@ -265,7 +270,8 @@ class ShortcutSheet(QDialog):
                 k.setObjectName("keycap")
                 bl.addWidget(k, r, 1, Qt.AlignmentFlag.AlignRight)
             bl.setRowStretch(len(rows) + 1, 1)
-            grid.addWidget(box, i // 2, i % 2)
+            last_alone = i == len(groups) - 1 and i % 2 == 0
+            grid.addWidget(box, i // 2, i % 2, 1, 2 if last_alone else 1)
         lay.addLayout(grid)
         close = QPushButton("Close")
         close.clicked.connect(self.accept)

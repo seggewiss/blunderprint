@@ -161,6 +161,7 @@ class MainWindow(QMainWindow):
         self.progress_tab.openGame.connect(self.games.open_game)
         self.plan.dataChanged.connect(self._soon_refresh)
         self.plan.askCoach.connect(self._ask_coach)
+        self.plan.undoable.connect(self.offer_undo)
         self.settings.changed.connect(self._soon_refresh)
         self.settings.undoable.connect(self.offer_undo)
         self.settings.notice.connect(lambda text: self.toast.show_message(text, seconds=6))
@@ -272,7 +273,7 @@ class MainWindow(QMainWindow):
     def show_keys(self) -> None:
         cur = self.current()
         name = next((n for n, w in self.pages() if w is cur), "")
-        first = {"drill": "In a drill", "puzzles": "Puzzles", "games": "In a game"}.get(name, "Anywhere")
+        first = {"drill": "In a drill", "puzzles": "Puzzles", "games": "In a game", "plan": "In the plan"}.get(name, "Anywhere")
         ShortcutSheet(first, self).exec()
 
     def open_palette(self) -> None:
@@ -294,6 +295,7 @@ class MainWindow(QMainWindow):
             Command("Sync Lichess games", "Actions", lambda: self.sync("lichess"), words="import download"),
             Command("Paste PGN", "Actions", self._paste_pgn, words="import game"),
             Command("Log other training", "Actions", self.today.log_other, words="club minutes time"),
+            Command("Add a task to the plan", "Actions", self._add_plan_task, words="week schedule new"),
             Command("Back up now", "Actions", self.settings.backup_now, words="backup copy database save"),
             Command("Export games as PGN", "Actions", self.settings.export_pgn, words="download save notes"),
             Command("Export statistics as CSV", "Actions", self.settings.export_csv, words="spreadsheet excel"),
@@ -315,6 +317,10 @@ class MainWindow(QMainWindow):
         for key, label, _i, seq in PLACES:
             out.append(Command(label, "Go to", lambda k=key: self.go(self.places[k]), keys=seq.replace("+", " ")))
         out.append(Command("Coach review", "Go to", lambda: self.go(self.review_page), words="weekly"))
+        out.append(Command("Milestones", "Go to", lambda: self._plan_page(self.plan.milestones),
+                           words="phase goals plan"))
+        out.append(Command("Books and courses", "Go to", lambda: self._plan_page(self.plan.books),
+                           words="resources workbook plan"))
         out.append(Command("Settings", "Go to", lambda: self.go(self.settings), keys="Ctrl ,"))
         return out
 
@@ -334,6 +340,14 @@ class MainWindow(QMainWindow):
             out.append(Command(f"vs {opp}", "Games", lambda gid=g["id"]: self._open_game(gid),
                                " · ".join(b for b in bits if b), words=f"{g['white']} {g['black']} game"))
         return out
+
+    def _plan_page(self, page: QWidget) -> None:
+        self.go(self.plan)
+        self.plan.show_page(page)
+
+    def _add_plan_task(self) -> None:
+        self._plan_page(self.plan.week)
+        self.plan.week.add_task()
 
     def _open_game(self, game_id: int) -> None:
         self.games.open_game(game_id)

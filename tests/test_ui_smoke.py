@@ -69,18 +69,71 @@ def test_every_screen_draws(window, qtbot):
     assert set(window.rail.buttons) >= {"today", "train", "games", "progress", "plan", "coach", "settings"}
 
 
-def test_resource_list_in_the_plan_tab(window, qtbot):
+def test_books_and_courses_in_the_plan(window, qtbot):
     from blunderprint import resources
 
-    window.plan._res_add()
-    item = window.plan.res_table.item(0, 0)
-    item.setText("Play Winning Chess")
-    window.plan.res_table.cellWidget(0, 3).setCurrentText("Working on it")
+    books = window.plan.books
+    window._plan_page(books)
+    empty = books.empty
+    assert empty is not None
+    qtbot.waitUntil(empty.isVisible)  # Qt shows a label added to a visible list on its next pass
+    books.add()
+    assert books.empty is None
+    books.ed_title.setText("Play Winning Chess")
+    books._flush()
+    books._save_text()
+    books.ed_status.setCurrentText("Working on it")
     row = resources.all_rows(db.db())[0]
     assert (row["title"], row["status"]) == ("Play Winning Chess", "Working on it")
-    window.plan.res_table.selectRow(0)
-    window.plan._res_delete()
+    books.delete()
     assert resources.all_rows(db.db()) == []
+    window.undo()
+    assert [r["title"] for r in resources.all_rows(db.db())] == ["Play Winning Chess"]
+
+
+def test_week_plan_edits_beside_the_list(window, qtbot):
+    con = db.db()
+    week = window.plan.week
+    window.go(window.plan)
+    assert week.ed_empty.isVisible() and not week.ed_form.isVisible()
+    first = con.execute("SELECT * FROM plan_tasks ORDER BY weekday, sort, id LIMIT 1").fetchone()
+    week.select(first["id"])
+    assert week.ed_form.isVisible() and week.ed_title.text() == first["title"]
+    week.ed_minutes.setValue(first["minutes"] + 5)
+    assert con.execute("SELECT minutes FROM plan_tasks WHERE id=?", (first["id"],)).fetchone()[0] == first["minutes"] + 5
+    week.ed_title.setText("Workbook, level 2")
+    week._save_text()
+    assert con.execute("SELECT title FROM plan_tasks WHERE id=?", (first["id"],)).fetchone()[0] == "Workbook, level 2"
+    week.ed_day.setCurrentIndex(6)  # moves to Sunday, at the end
+    moved = con.execute("SELECT weekday, sort FROM plan_tasks WHERE id=?", (first["id"],)).fetchone()
+    assert moved["weekday"] == 6
+    assert moved["sort"] == con.execute("SELECT MAX(sort) FROM plan_tasks WHERE weekday=6").fetchone()[0]
+    before = con.execute("SELECT COUNT(*) FROM plan_tasks").fetchone()[0]
+    week.delete_task()
+    assert con.execute("SELECT COUNT(*) FROM plan_tasks").fetchone()[0] == before - 1
+    window.undo()
+    assert con.execute("SELECT COUNT(*) FROM plan_tasks").fetchone()[0] == before
+    week.add_task(2)
+    added = con.execute("SELECT * FROM plan_tasks WHERE id=?", (week.selected,)).fetchone()
+    assert (added["weekday"], added["title"]) == (2, "New task")
+    week.reset()  # the recommended plan, with Undo instead of a question
+    assert con.execute("SELECT COUNT(*) FROM plan_tasks WHERE title='New task'").fetchone()[0] == 0
+    window.undo()
+    assert con.execute("SELECT COUNT(*) FROM plan_tasks WHERE title='New task'").fetchone()[0] == 1
+
+
+def test_milestones_show_your_phase_and_tick_off(window):
+    ms = window.plan.milestones
+    window._plan_page(ms)
+    assert ms.viewing == 1 and ms.mine.isVisible()
+    row = ms.rows.itemAt(0).widget()
+    row.check.setChecked(True)
+    assert db.db().execute("SELECT done FROM milestones WHERE id=?", (row.mid,)).fetchone()[0] == 1
+    assert ms.count.text().startswith("1 of ")
+    ms._view(2)
+    assert ms.make_mine.isVisible()
+    ms._make_mine()
+    assert db.get("phase") == "2"
 
 
 def test_chat_plan_changes_apply_from_the_transcript(window, monkeypatch):

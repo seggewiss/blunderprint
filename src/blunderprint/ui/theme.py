@@ -83,7 +83,18 @@ QLabel#badge {{ background: {ACCENT_SOFT}; color: {ACCENT_TEXT}; border-radius: 
     font-size: 8.5pt; font-weight: 600; }}
 QLabel#badgeMuted {{ background: {SURFACE_2}; color: {TEXT_2}; border-radius: 9px; padding: 1px 8px;
     font-size: 8.5pt; font-weight: 600; }}
+QLabel#badgeGood {{ background: {GOOD_SOFT}; color: {GOOD_TEXT}; border-radius: 9px; padding: 1px 8px;
+    font-size: 8.5pt; font-weight: 600; }}
 QLabel#kicker {{ color: {ACCENT_TEXT}; font-size: 9pt; font-weight: 600; }}
+QPushButton#segment {{ background: transparent; border: 1px solid {BORDER_STRONG}; border-radius: 8px;
+    padding: 7px 14px; color: {TEXT_2}; }}
+QPushButton#segment:hover {{ color: {TEXT}; }}
+QPushButton#segment:checked {{ background: {ACCENT_SOFT}; border-color: {ACCENT_LINE}; color: {TEXT}; font-weight: 600; }}
+QPushButton#dayTile {{ background: {SURFACE_2}; border: 1px solid {SURFACE_2}; border-radius: 8px; padding: 6px 2px;
+    color: {TEXT_2}; font-size: 9pt; }}
+QPushButton#dayTile:hover {{ border-color: {BORDER_STRONG}; color: {TEXT}; }}
+QPushButton#dayTileToday {{ background: {SURFACE_2}; border: 1px solid {ACCENT_TEXT}; border-radius: 8px;
+    padding: 6px 2px; color: {TEXT}; font-size: 9pt; font-weight: 600; }}
 QFrame#hero {{ background: {ACCENT_DEEP}; border: 1px solid {ACCENT_LINE}; border-radius: 12px; }}
 QFrame#accentCard {{ background: {ACCENT_SOFT}; border: 1px solid {ACCENT_LINE}; border-radius: 12px; }}
 QFrame#taskRow {{ background: {SURFACE_2}; border: 1px solid {SURFACE_2}; border-radius: 8px; }}
