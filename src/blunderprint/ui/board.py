@@ -45,6 +45,7 @@ class BoardWidget(QWidget):
         self._interactive = interactive
         self.follow_eboard = follow_eboard  # moves made on a connected electronic board go here when it's on screen
         self.ask_promotion = False  # True: a menu asks which piece to promote to (else always a queen)
+        self.marks: dict[int, str] = {}  # square: fill colour, e.g. a hint; drawn on the next set_position
         self.selected: int | None = None
         self._press: int | None = None
         self._renderer = QSvgRenderer(self)
@@ -104,7 +105,7 @@ class BoardWidget(QWidget):
 
     # ---------------------------------------------------------------- drawing
     def _refresh(self) -> None:
-        fill = {}
+        fill = dict(self.marks)
         if self.selected is not None:
             fill[self.selected] = "#338ced90"
             for move in self.board.legal_moves:

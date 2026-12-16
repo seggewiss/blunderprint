@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import __version__, analysis, coach, db, human, lichess
+from .. import __version__, analysis, backup, coach, db, export, human, lichess, srs
 from .charts import card
 from .eboard_link import available as eboard_available
 from .eboard_link import controller as eboard_controller
@@ -35,6 +35,8 @@ from .eboard_link import controller as eboard_controller
 class SettingsTab(QWidget):
     changed = Signal()
     reanalyseAll = Signal()
+    undoable = Signal(str, object)  # toast text, a function that takes the action back
+    notice = Signal(str)            # a short message for the toast
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -68,6 +70,7 @@ class SettingsTab(QWidget):
         f.addRow("Sync history", self.months)
         l.addLayout(f)
         root.addWidget(c)
+        self._sections: list[tuple[str, QWidget]] = [("Your names and sync history", c)]
 
         c, l = card("Lichess", "Connect your Lichess account to play games in the Play tab, and so the puzzles you "
                                "solve count on Lichess (puzzle rating, puzzle dashboard) and Lichess only sends puzzles "
@@ -90,6 +93,7 @@ class SettingsTab(QWidget):
         self.li_status.setTextInteractionFlags(Qt.TextSelectableByMouse)
         l.addWidget(self.li_status)
         root.addWidget(c)
+        self._sections.append(("Lichess account", c))
         self.login_worker = None
 
         c, l = card("Electronic board", "Play puzzles, Lichess games and drills on a DGT Pegasus over Bluetooth. "
@@ -116,8 +120,9 @@ class SettingsTab(QWidget):
         self.eb_status.setWordWrap(True)
         l.addWidget(self.eb_status)
         root.addWidget(c)
-        eb = eboard_controller()
-        eb.status.connect(lambda _t: self._eboard_status())
+        self._sections.append(("Electronic board", c))
+        # A bound method, not a lambda: Qt drops the connection when this tab is destroyed (the controller lives on)
+        eboard_controller().status.connect(self._eboard_status_changed)
 
         c, l = card("Engine and analysis")
         f = QFormLayout()
@@ -165,8 +170,45 @@ class SettingsTab(QWidget):
         re.clicked.connect(self._reanalyse)
         l.addWidget(re)
         root.addWidget(c)
+        self._sections.append(("Engine and drill solutions", c))
 
-        c, l = card("AI coach", "The Coach tab uses Claude, Anthropic's AI model. Connect it through Claude Code on "
+        c, l = card("Training", "Your week goal, and how many drill cards a day you see and how well you should "
+                                "still know a card when it comes back.")
+        f = QFormLayout()
+        self.week_goal = QSpinBox()
+        self.week_goal.setRange(0, 3000)
+        self.week_goal.setSingleStep(15)
+        self.week_goal.setSuffix(" min per week")
+        self.week_goal.setSpecialValueText("What my weekly plan adds up to")
+        self.week_goal.setToolTip("Days with nothing planned count as rest days. A missed week uses one of two "
+                                  "freezes instead of ending your run of weeks on goal.")
+        f.addRow("Week goal", self.week_goal)
+        self.daily_limit = QSpinBox()
+        self.daily_limit.setRange(0, 500)
+        self.daily_limit.setSuffix(" cards a day")
+        self.daily_limit.setSpecialValueText("No limit")
+        self.daily_limit.setToolTip("No day gets more cards than this. After a break, the backlog spreads over the "
+                                    "next days instead of arriving as one wall of reviews.")
+        f.addRow("Drill limit", self.daily_limit)
+        self.retention = QComboBox()
+        for pct in (80, 85, 90, 95):
+            self.retention.addItem(f"{pct} %" + ("  (recommended)" if pct == 90 else ""), pct / 100)
+        self.retention.setToolTip("Cards come back when your chance of still knowing them drops to this. Higher "
+                                  "means more reviews and fewer forgotten cards.")
+        f.addRow("Recall target", self.retention)
+        susp = QHBoxLayout()
+        self.suspended = QLabel()
+        self.suspended.setObjectName("muted")
+        self.unsuspend = QPushButton("Bring them back")
+        self.unsuspend.clicked.connect(self._unsuspend)
+        susp.addWidget(self.suspended, 1)
+        susp.addWidget(self.unsuspend)
+        f.addRow("Taken out", susp)
+        l.addLayout(f)
+        root.addWidget(c)
+        self._sections.append(("Training: week goal, drill limit, recall target", c))
+
+        c, l = card("AI coach", "The coach (Ctrl J) uses Claude, Anthropic's AI model. Connect it through Claude Code on "
                                 "this PC, which uses your Claude subscription, or with an API key, billed per answer.")
         f = self.coach_form = QFormLayout()
         conn = QVBoxLayout()
@@ -231,11 +273,13 @@ class SettingsTab(QWidget):
         f.addRow("", self.spent)
         l.addLayout(f)
         root.addWidget(c)
+        self._sections.append(("AI coach", c))
 
-        c, l = card("Data")
+        c, l = card("Your data")
         self.data_label = QLabel()
         self.data_label.setObjectName("muted")
         self.data_label.setWordWrap(True)
+        self.data_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         l.addWidget(self.data_label)
         row = QHBoxLayout()
         open_btn = QPushButton("Open data folder")
@@ -246,7 +290,41 @@ class SettingsTab(QWidget):
         row.addWidget(lnk_btn)
         row.addStretch(1)
         l.addLayout(row)
+        backups_head = QLabel("Backups")
+        backups_head.setStyleSheet("font-weight: 600; margin-top: 8px;")
+        l.addWidget(backups_head)
+        self.backup_label = QLabel()
+        self.backup_label.setObjectName("muted")
+        self.backup_label.setWordWrap(True)
+        l.addWidget(self.backup_label)
+        row = QHBoxLayout()
+        for text, slot in (("Back up now", self.backup_now), ("Restore a backup…", self._restore),
+                           ("Open backups folder", lambda: QDesktopServices.openUrl(
+                               QUrl.fromLocalFile(str(backup.folder()))))):
+            b = QPushButton(text)
+            b.clicked.connect(slot)
+            row.addWidget(b)
+        row.addStretch(1)
+        l.addLayout(row)
+        export_head = QLabel("Export")
+        export_head.setStyleSheet("font-weight: 600; margin-top: 8px;")
+        l.addWidget(export_head)
+        hint = QLabel("Your games as PGN with your notes and marked mistakes, statistics for a spreadsheet, and your "
+                      "weekly plan for any calendar app.")
+        hint.setObjectName("muted")
+        hint.setWordWrap(True)
+        l.addWidget(hint)
+        row = QHBoxLayout()
+        for text, slot in (("Games (PGN)", self.export_pgn), ("Statistics (CSV)", self.export_csv),
+                           ("Plan (calendar)", self.export_ics)):
+            b = QPushButton(text)
+            b.clicked.connect(slot)
+            row.addWidget(b)
+        row.addStretch(1)
+        l.addLayout(row)
         root.addWidget(c)
+        self._sections.append(("Backups and export", c))
+        self._scroll = scroll
 
         save_row = QHBoxLayout()
         save_row.addStretch(1)
@@ -287,8 +365,19 @@ class SettingsTab(QWidget):
         self._engine_status()
         if self.login_worker is None or not self.login_worker.isRunning():
             self._lichess_status()
-        self.data_label.setText(f"Your games, analysis, drill cards and training log are stored in "
-                                f"{db.db_path()}. Back up that file to keep your history. Version {__version__}.")
+        self.data_label.setText(f"Your games, analysis, drill cards and training log are stored in one file on this "
+                                f"PC: {db.db_path()}. Version {__version__}.")
+        try:
+            goal = int(db.get("week_goal") or 0)
+        except ValueError:
+            goal = 0
+        self.week_goal.setValue(goal)
+        self.daily_limit.setValue(srs.daily_limit())
+        target = srs.retention()
+        self.retention.setCurrentIndex(min(range(self.retention.count()),
+                                           key=lambda i: abs(self.retention.itemData(i) - target)))
+        self._suspended_text()
+        self._backup_text()
         self.saved.setText("")
 
     def _engine_status(self) -> None:
@@ -333,6 +422,9 @@ class SettingsTab(QWidget):
         db.put("human_level", self.human_level.currentData() or "auto")
         db.put("coach_about", self.about.toPlainText().strip())
         db.put("coach_auto", "1" if self.coach_auto.isChecked() else "0")
+        db.put("week_goal", str(self.week_goal.value() or ""))
+        db.put("drill_daily_limit", str(self.daily_limit.value()))
+        db.put("drill_retention", str(self.retention.currentData()))
         db.put("claude_path", self.cli_path.text().strip().strip('"'))
         self._cli_status()
         if self.key.text().strip():
@@ -430,6 +522,9 @@ class SettingsTab(QWidget):
 
     def _eboard_forget(self) -> None:
         eboard_controller().forget_board()
+        self._eboard_status()
+
+    def _eboard_status_changed(self, _text: str) -> None:
         self._eboard_status()
 
     def _eboard_status(self) -> None:
@@ -583,6 +678,98 @@ class SettingsTab(QWidget):
         parts.append("If you move the Blunderprint folder, create them again here.")
         box = QMessageBox.information if not failed else QMessageBox.warning
         box(self, "Shortcuts", "\n\n".join(parts))
+
+    # ------------------------------------------------------------------ sections, training, backups, export
+    def sections(self) -> list[tuple[str, QWidget]]:
+        return list(self._sections)
+
+    def show_section(self, section: QWidget) -> None:
+        self._scroll.ensureWidgetVisible(section, 0, 16)
+        section.setFocus()
+
+    def _suspended_text(self) -> None:
+        n = srs.suspended_count(db.db())
+        self.suspended.setText(f"{n} drill card{'s' if n != 1 else ''} you took out" if n else
+                               "No cards taken out. In the Drill, 'Not a human move' and 'Suspend card' do that.")
+        self.unsuspend.setVisible(bool(n))
+
+    def _unsuspend(self) -> None:
+        con = db.db()
+        saved = {t: db.take_rows(con, t, "suspended IS NOT NULL", ()) for t in ("drill", "puzzle_drill")}
+        n = srs.unsuspend_all(con)
+        self._suspended_text()
+        self.changed.emit()
+
+        def undo() -> None:
+            c = db.db()
+            for t, rows in saved.items():
+                db.put_rows(c, t, rows)
+            self._suspended_text()
+            self.changed.emit()
+        self.undoable.emit(f"{n} card{'s' if n != 1 else ''} back in the drill.", undo)
+
+    def _backup_text(self) -> None:
+        all_backups = backup.backups()
+        when = backup.taken(all_backups[0]) if all_backups else None
+        last = f"Last backup: {when:%d %b %Y, %H:%M}." if when else "No backup yet."
+        self.backup_label.setText(f"A copy of your data is made every day; the newest {backup.keep_count()} are kept "
+                                  f"in {backup.folder()}. {last}")
+
+    def backup_now(self) -> None:
+        try:
+            path = backup.make(db.db())
+        except Exception as exc:
+            QMessageBox.warning(self, "Backup", f"Couldn't make the backup: {exc}")
+            return
+        self._backup_text()
+        self.notice.emit(f"Backed up to {path.name}.")
+
+    def _restore(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Restore a backup", str(backup.folder()),
+                                              "Blunderprint backups (*.db);;All files (*)")
+        if not path:
+            return
+        from pathlib import Path
+        chosen = Path(path)
+        when = backup.taken(chosen)
+        name = f"the backup of {when:%d %b %Y, %H:%M}" if when else chosen.name
+        if QMessageBox.question(
+                self, "Restore", f"Replace everything in the app with {name}? Your games, drill cards and training "
+                "log go back to how they were then.\n\nA copy of how things are now is made first, so you can go "
+                "back.") != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            safety = backup.restore(db.db(), chosen)
+        except Exception as exc:
+            QMessageBox.warning(self, "Restore", f"Couldn't restore that file: {exc}")
+            return
+        self.refresh()
+        self.changed.emit()
+        QMessageBox.information(self, "Restore", f"Restored {name}. How things were before is saved as "
+                                f"{safety.name}, in case you want it back.")
+
+    def _save_text(self, title: str, name: str, filt: str, make) -> None:
+        from pathlib import Path
+        path, _ = QFileDialog.getSaveFileName(self, title, str(Path.home() / name), filt)
+        if not path:
+            return
+        try:
+            text = make(db.db())
+            with open(path, "w", encoding="utf-8", newline="") as f:
+                f.write(text)
+        except Exception as exc:
+            QMessageBox.warning(self, title, f"Couldn't export: {exc}")
+            return
+        self.notice.emit(f"Saved {Path(path).name}.")
+
+    def export_pgn(self) -> None:
+        self._save_text("Export games", "blunderprint-games.pgn", "PGN files (*.pgn)", export.games_pgn)
+
+    def export_csv(self) -> None:
+        self._save_text("Export statistics", "blunderprint-games.csv", "CSV files (*.csv)", export.games_csv)
+
+    def export_ics(self) -> None:
+        self._save_text("Export plan", "blunderprint-plan.ics", "Calendar files (*.ics)", export.plan_ics)
 
     def _reanalyse(self) -> None:
         self.save()

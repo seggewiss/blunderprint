@@ -13,10 +13,7 @@ from dataclasses import dataclass, field
 
 import chess
 
-from . import db, lichess, plan, stats
-
-INTERVALS = [1, 3, 7, 14, 30, 60]  # same as the own-mistakes drill
-
+from . import db, lichess, plan, srs, stats
 
 # ---------------------------------------------------------------------------------------------- solving
 
@@ -128,30 +125,41 @@ def get(con: sqlite3.Connection, puzzle_id: str):
 
 def due_cards(con: sqlite3.Connection, include_all: bool = False) -> list[sqlite3.Row]:
     q = """SELECT d.*, p.fen, p.moves, p.setup, p.rating, p.themes, p.url, p.game_url
-           FROM puzzle_drill d JOIN puzzles p ON p.id = d.puzzle_id"""
+           FROM puzzle_drill d JOIN puzzles p ON p.id = d.puzzle_id WHERE d.suspended IS NULL"""
     params: list = []
     if not include_all:
-        q += " WHERE d.due <= ?"
+        q += " AND d.due <= ?"
         params.append(db.today())
     return con.execute(q + " ORDER BY d.due, d.interval, d.puzzle_id", params).fetchall()
 
 
 def due_count(con: sqlite3.Connection) -> int:
-    return con.execute("SELECT COUNT(*) FROM puzzle_drill WHERE due <= ?", (db.today(),)).fetchone()[0]
+    return con.execute("SELECT COUNT(*) FROM puzzle_drill WHERE due <= ? AND suspended IS NULL",
+                       (db.today(),)).fetchone()[0]
+
+
+def repeat(con: sqlite3.Connection, puzzle_id: str, grade: int, hints: int = 0,
+           seconds: float | None = None) -> srs.Review:
+    """A missed puzzle answered again in the Drill: logged as a review (srs.py) and as a puzzle attempt."""
+    r = srs.review(con, "puzzle", puzzle_id, grade, hints=hints, seconds=seconds)
+    con.execute("""INSERT INTO puzzle_attempts(puzzle_id, date, time, angle, win, rated, source, synced)
+                   VALUES (?,?,?,?,?,0,'repeat',NULL)""",
+                (puzzle_id, db.today(), dt.datetime.now().strftime("%H:%M:%S"), "", int(grade != srs.AGAIN)))
+    con.commit()
+    return r
+
+
+def undo_repeat(con: sqlite3.Connection, review_id: int) -> None:
+    """Take back a repeat: the review and the attempt it logged."""
+    r = srs.undo(con, review_id)
+    if r is not None and r["puzzle_id"]:
+        con.execute("""DELETE FROM puzzle_attempts WHERE id = (SELECT MAX(id) FROM puzzle_attempts
+                       WHERE puzzle_id=? AND source='repeat')""", (r["puzzle_id"],))
+        con.commit()
 
 
 def schedule(con: sqlite3.Connection, puzzle_id: str, success: bool) -> str:
-    row = con.execute("SELECT interval FROM puzzle_drill WHERE puzzle_id=?", (puzzle_id,)).fetchone()
-    interval = row["interval"] if row else 0
-    nxt = next((d for d in INTERVALS if d > interval), INTERVALS[-1]) if success else 1
-    due = (dt.date.today() + dt.timedelta(days=nxt)).isoformat()
-    con.execute("""UPDATE puzzle_drill SET interval=?, due=?, attempts=attempts+1, successes=successes+?, last_seen=?
-                   WHERE puzzle_id=?""", (nxt if success else 0, due, 1 if success else 0, db.today(), puzzle_id))
-    con.execute("""INSERT INTO puzzle_attempts(puzzle_id, date, time, angle, win, rated, source, synced)
-                   VALUES (?,?,?,?,?,0,'repeat',NULL)""",
-                (puzzle_id, db.today(), dt.datetime.now().strftime("%H:%M:%S"), "", int(success)))
-    con.commit()
-    return due
+    return repeat(con, puzzle_id, srs.GOOD if success else srs.AGAIN).due
 
 
 # ---------------------------------------------------------------------------------------------- sessions

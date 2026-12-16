@@ -5,7 +5,7 @@ import datetime as dt
 import sqlite3
 from collections import Counter, defaultdict
 
-from . import human
+from . import db, human, srs
 
 PIECES = ("queen", "rook", "bishop", "knight", "pawn")
 
@@ -177,13 +177,83 @@ def area_minutes(con: sqlite3.Connection, days: int = 28) -> Counter:
     return c
 
 
-def drill_due(con: sqlite3.Connection) -> int:
-    """Due drill cards: own mistakes plus missed Lichess puzzles."""
+def drill_due(con: sqlite3.Connection, capped: bool = True) -> int:
+    """Due drill cards: own mistakes plus missed Lichess puzzles. capped: no more than today's limit still allows."""
     today = dt.date.today().isoformat()
     hide = f" AND NOT {human.SET_ASIDE}" if human.level_for(con) is not None else ""
     own = con.execute(
         f"""SELECT COUNT(*) FROM drill d JOIN games g ON g.id = d.game_id
-            WHERE d.due <= ? AND g.user_color IS NOT NULL{hide}""",
+            WHERE d.due <= ? AND g.user_color IS NOT NULL AND d.suspended IS NULL{hide}""",
         (today,),
     ).fetchone()[0]
-    return own + con.execute("SELECT COUNT(*) FROM puzzle_drill WHERE due <= ?", (today,)).fetchone()[0]
+    due = own + con.execute("SELECT COUNT(*) FROM puzzle_drill WHERE due <= ? AND suspended IS NULL",
+                            (today,)).fetchone()[0]
+    left = srs.left_today(con) if capped else None
+    return due if left is None else min(due, left)
+
+
+# ---------------------------------------------------------------------- week goal
+
+FREEZES = 2        # missed weeks that don't break your run of weeks on goal
+FREEZE_EVERY = 4   # weeks on goal that earn a used freeze back
+
+
+def week_goal(con: sqlite3.Connection) -> int:
+    """Minutes per week: the setting, else what the weekly plan adds up to."""
+    try:
+        goal = int(db.get("week_goal", con) or 0)
+    except ValueError:
+        goal = 0
+    return goal if goal > 0 else planned_week(con)
+
+
+def rest_days(con: sqlite3.Connection) -> set[int]:
+    """Weekdays (0 = Monday) with nothing planned."""
+    planned = {r[0] for r in con.execute("SELECT DISTINCT weekday FROM plan_tasks WHERE minutes > 0")}
+    return set(range(7)) - planned
+
+
+def week_days(con: sqlite3.Connection, today: dt.date | None = None) -> list[dict]:
+    """This week, Monday to Sunday: minutes trained, rest day, today, still to come."""
+    today = today or dt.date.today()
+    start = monday(today)
+    rest = rest_days(con)
+    out = []
+    for i in range(7):
+        day = start + dt.timedelta(days=i)
+        out.append({"date": day, "minutes": minutes_on(con, day.isoformat()), "rest": i in rest,
+                    "today": day == today, "future": day > today})
+    return out
+
+
+def weekly_minutes(con: sqlite3.Connection, today: dt.date | None = None) -> tuple[list[int], int]:
+    """(minutes per finished week from the first week you trained, oldest first; this week's minutes so far)."""
+    this = monday(today or dt.date.today())
+    totals: Counter = Counter()
+    for r in con.execute("SELECT date, minutes FROM training_log WHERE minutes > 0"):
+        totals[monday(dt.date.fromisoformat(r["date"]))] += r["minutes"]
+    if not totals:
+        return [], 0
+    first = min(totals)
+    weeks = [totals[first + dt.timedelta(weeks=i)] for i in range(max(0, (this - first).days // 7))]
+    return weeks, totals[this]
+
+
+def weeks_on_goal(finished: list[int], current: int, goal: int) -> tuple[int, int]:
+    """(weeks in a row on goal, freezes left). A missed week uses a freeze instead of ending the run; every
+    FREEZE_EVERY weeks on goal earn a used one back. This week counts once its goal is reached."""
+    if goal <= 0:
+        return 0, FREEZES
+    run, freezes, earned = 0, FREEZES, 0
+    for minutes in finished:
+        if minutes >= goal:
+            run += 1
+            if freezes < FREEZES:
+                earned += 1
+                if earned == FREEZE_EVERY:
+                    freezes, earned = freezes + 1, 0
+        elif freezes:
+            freezes -= 1
+        else:
+            run, earned = 0, 0
+    return run + (1 if current >= goal else 0), freezes

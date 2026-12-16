@@ -12,7 +12,14 @@ TEXT_2 = "#9c9c9c"
 GRID = "#303030"
 AXIS = "#474747"
 BORDER = "#2c2c2c"
+BORDER_STRONG = "#3a3a3a"
 ACCENT = "#338ced"
+ACCENT_STRONG = "#1f6fc9"  # button fills: white text on it passes 4.5:1
+ACCENT_TEXT = "#6aabf1"    # accent-coloured text on dark surfaces
+ACCENT_SOFT = "#1b2b40"
+ACCENT_LINE = "#24456b"
+ACCENT_DEEP = "#13202f"
+GOOD_SOFT = "#173a22"
 
 SERIES = ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef", "#eb6263"]
 
@@ -52,9 +59,41 @@ QPushButton {{ background: {SURFACE_2}; border: 1px solid #333; border-radius: 6
 QPushButton:hover {{ background: #2b2b2b; border-color: #444; }}
 QPushButton:pressed {{ background: #333; }}
 QPushButton:disabled {{ color: #666; }}
-QPushButton#primary {{ background: {ACCENT}; border-color: {ACCENT}; color: white; font-weight: 600; }}
-QPushButton#primary:hover {{ background: #4a9af0; }}
-QPushButton#flat {{ background: transparent; border: none; color: {ACCENT}; padding: 2px 4px; }}
+QPushButton#primary {{ background: {ACCENT_STRONG}; border-color: {ACCENT_STRONG}; color: white; font-weight: 600; }}
+QPushButton#primary:hover {{ background: #2a7bd6; border-color: #2a7bd6; }}
+QPushButton#primary:disabled {{ background: {SURFACE_2}; border-color: #333; color: #666; }}
+QPushButton#flat {{ background: transparent; border: none; color: {ACCENT_TEXT}; padding: 2px 4px; }}
+QPushButton#flat:hover {{ color: #9cc8f6; }}
+QPushButton#ghost {{ background: transparent; border: 1px solid {BORDER_STRONG}; }}
+QPushButton#ghost:hover {{ background: #262626; }}
+QPushButton#big {{ background: {ACCENT_STRONG}; border-color: {ACCENT_STRONG}; color: white; font-weight: 600;
+    font-size: 11.5pt; padding: 10px 26px; border-radius: 8px; }}
+QPushButton#big:hover {{ background: #2a7bd6; border-color: #2a7bd6; }}
+QWidget#rail {{ background: {PAGE}; border-right: 1px solid {BORDER}; }}
+QPushButton#nav {{ background: transparent; border: none; border-radius: 8px; padding: 0 12px; min-height: 40px;
+    text-align: left; color: {TEXT_2}; font-size: 10.5pt; }}
+QPushButton#nav:hover {{ background: #1a1a1a; color: {TEXT}; }}
+QPushButton#nav:checked {{ background: {ACCENT_SOFT}; color: {TEXT}; }}
+QPushButton#search {{ background: {SURFACE_2}; border: 1px solid {BORDER_STRONG}; border-radius: 8px; color: {TEXT_2};
+    text-align: left; padding: 0 12px; min-height: 34px; }}
+QPushButton#search:hover {{ border-color: #4a4a4a; color: {TEXT}; }}
+QLabel#keycap {{ color: {TEXT_2}; border: 1px solid {BORDER_STRONG}; border-radius: 4px; padding: 1px 6px;
+    font-size: 8.5pt; }}
+QLabel#badge {{ background: {ACCENT_SOFT}; color: {ACCENT_TEXT}; border-radius: 9px; padding: 1px 8px;
+    font-size: 8.5pt; font-weight: 600; }}
+QLabel#badgeMuted {{ background: {SURFACE_2}; color: {TEXT_2}; border-radius: 9px; padding: 1px 8px;
+    font-size: 8.5pt; font-weight: 600; }}
+QLabel#kicker {{ color: {ACCENT_TEXT}; font-size: 9pt; font-weight: 600; }}
+QFrame#hero {{ background: {ACCENT_DEEP}; border: 1px solid {ACCENT_LINE}; border-radius: 12px; }}
+QFrame#accentCard {{ background: {ACCENT_SOFT}; border: 1px solid {ACCENT_LINE}; border-radius: 12px; }}
+QFrame#taskRow {{ background: {SURFACE_2}; border: 1px solid {SURFACE_2}; border-radius: 8px; }}
+QFrame#taskRowActive {{ background: {ACCENT_SOFT}; border: 1px solid {ACCENT_LINE}; border-radius: 8px; }}
+QFrame#toast {{ background: {SURFACE_2}; border: 1px solid {BORDER_STRONG}; border-radius: 8px; }}
+QFrame#panel {{ background: {PAGE}; border-left: 1px solid {BORDER}; }}
+QFrame#topbar {{ background: {PAGE}; }}
+QListWidget#palette {{ background: {SURFACE}; border: none; }}
+QListWidget#palette::item {{ padding: 0; border-radius: 6px; }}
+QListWidget#palette::item:selected {{ background: {ACCENT_SOFT}; color: {TEXT}; }}
 QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QDoubleSpinBox, QComboBox {{
     background: {SURFACE_2}; border: 1px solid #333; border-radius: 6px; padding: 5px 8px;
     selection-background-color: {ACCENT}; }}

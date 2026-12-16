@@ -1,7 +1,10 @@
 """Games: import, list, and the game viewer (board, eval graph, mistakes, own notes)."""
 from __future__ import annotations
 
+import datetime as dt
 import io
+import json
+from typing import cast
 
 import chess
 import chess.pgn
@@ -90,6 +93,7 @@ class GamesTab(QWidget):
     analyseRequested = Signal(list)
     syncRequested = Signal(str)
     dataChanged = Signal()
+    undoable = Signal(str, object)  # toast text, a function that takes the action back
 
     COLS = ["Date", "Side", "Opponent", "Opp. Elo", "My Elo", "Result", "Type", "Opening", "Accuracy",
             "?!", "?", "??", "Status"]
@@ -263,21 +267,39 @@ class GamesTab(QWidget):
             if url:
                 QDesktopServices.openUrl(QUrl(url))
         elif act == a_del:
-            if QMessageBox.question(self, "Delete", f"Delete {len(ids)} game(s) and their analysis and drill cards? "
-                                    "This can't be undone.") == QMessageBox.Yes:
-                con.executemany("DELETE FROM games WHERE id=?", [(i,) for i in ids])
-                con.commit()
+            saved = db.delete_games(con, ids)
+            self.refresh()
+            self.dataChanged.emit()
+            n = len(ids)
+
+            def restore() -> None:
+                db.restore_games(db.db(), saved)
                 self.refresh()
                 self.dataChanged.emit()
+            self.undoable.emit(f"Deleted {n} game{'s' if n != 1 else ''} and {'their' if n != 1 else 'its'} "
+                               "drill cards.", restore)
+
+    def paste_pgn(self) -> None:
+        self._paste()
 
     # ------------------------------------------------------------------ viewer
-    def open_game(self, game_id: int, ply: int | None = None) -> None:
+    def open_game(self, game_id: int, ply: int | None = None) -> GameView:
         view = GameView(game_id, self, ply)
         view.analyseRequested.connect(self.analyseRequested)
         view.changed.connect(self.dataChanged)
         view.destroyed.connect(lambda *_: self.views.remove(view) if view in self.views else None)
         self.views.append(view)
         view.show()
+        return view
+
+    def open_game_at(self, game_id: int, pos: int) -> None:
+        """Open a game at a position (the Continue card): pos is the number of moves played."""
+        if db.db().execute("SELECT 1 FROM games WHERE id=?", (game_id,)).fetchone() is None:
+            return
+        view = self.open_game(game_id)
+        view.go(pos)
+        if view.notes.toPlainText().strip():
+            view.tabs.setCurrentIndex(2)
 
     def game_analysed(self, game_id: int) -> None:
         for v in list(self.views):
@@ -520,6 +542,10 @@ class GameView(QDialog):
         if self._save_timer.isActive():
             self._save_timer.stop()
             self._save_notes()
+        pos = cast(int, self.pos)  # the move shown (this class's own pos, not QWidget.pos)
+        if 0 < pos < len(self.boards) - 1 or self.notes.toPlainText().strip():  # Today offers to continue here
+            db.put("continue", json.dumps({"kind": "game", "id": self.game_id, "pos": pos,
+                                           "at": dt.datetime.now().isoformat(timespec="seconds")}))
         super().closeEvent(e)
 
     # ------------------------------------------------------------------ navigation

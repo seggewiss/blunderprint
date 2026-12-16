@@ -23,19 +23,28 @@ Everything runs on your computer. Your games and statistics stay in one local SQ
 
 ## Features
 
-| Tab | What it does |
-|---|---|
-| **Today** | The day's plan with timers, minutes trained, your streak, and *This week's focus*: your most frequent mistake type over the last 20 analysed games, what to do about it and which puzzle theme to train. |
-| **Games** | Every game with accuracy and ?!/?/?? counts. Open one for the board, evaluation graph, engine arrows, *My mistakes* (correct a category if the app got it wrong) and *My notes* (hide the engine and write your own analysis first). |
-| **Play** | Real Lichess games with clocks: a seek in the lobby, a challenge to a friend, or the Lichess computer. Finished games are imported and analysed. |
-| **Puzzles** | Lichess puzzles by theme and difficulty, solved like on lichess.org. Rated results count on your Lichess account. |
-| **Endgames** | K+Q vs K, K+R vs K, K+P vs K, Lucena and Philidor against perfect defence from the Lichess tablebase. |
-| **Drill** | Each of your mistakes and each missed puzzle becomes a card, repeated after 1, 3, 7, 14, 30 and 60 days. The solution is the best move a player a bit stronger than you would find, not an engine move (see below). |
-| **Progress** | Rating, accuracy and blunders over time, mistake types, the game phase where they happen, which pieces you hang, results per opening, training minutes per area. |
-| **Coach** | An optional AI coach (Claude, by Anthropic) that reads your statistics and writes a weekly review with concrete plan changes, or answers questions about your games and changes your plan when you ask. You apply every change yourself with one click. |
-| **Plan** | An editable weekly schedule, milestones in three phases from beginner to 2000 over the board, and your books and courses, which the coach builds the plan on. |
+Five places in the side rail, the coach beside any of them:
 
-Puzzles, Play and Endgames also work on a **DGT Pegasus** electronic board (experimental, see below).
+| Place | What it does |
+|---|---|
+| **Today** | One button, **Start training**: your due drill cards, then five puzzles on this week's theme (about ten minutes). Below it: the game you left off (*Continue*), the day's plan with a timer per task, your week goal with the days you trained, and *This week's focus*: your most frequent mistake type over the last 20 analysed games, with one button to practise just those cards. |
+| **Train** | **Drill**: each of your mistakes and each missed puzzle becomes a card on an adaptive schedule (see below). The solution is the best move a player a bit stronger than you would find, not an engine move. **Puzzles**: Lichess puzzles by theme and difficulty; rated results count on your Lichess account. **Endgames**: K+Q vs K, K+R vs K, K+P vs K, Lucena and Philidor against perfect defence from the Lichess tablebase. **Play**: real Lichess games with clocks; finished games are imported and analysed. |
+| **Games** | Every game with accuracy and ?!/?/?? counts. Open one for the board, evaluation graph, engine arrows, *My mistakes* (correct a category if the app got it wrong) and *My notes* (hide the engine and write your own analysis first). |
+| **Progress** | Rating, accuracy and blunders over time, mistake types, the game phase where they happen, which pieces you hang, results per opening, training minutes per area, and the coach's weekly review. |
+| **Plan** | An editable weekly schedule, milestones in three phases from beginner to 2000 over the board, and your books and courses, which the coach builds the plan on. |
+| **Coach** (Ctrl J) | An optional AI coach (Claude, by Anthropic) in a panel beside the screen you're on. It reads your statistics and writes a weekly review with concrete plan changes, or answers questions about your games and changes your plan when you ask. You apply every change yourself with one click. |
+
+Puzzles, Play, Drill and Endgames also work on a **DGT Pegasus** electronic board (experimental, see below).
+
+### Keyboard and undo
+
+- **Ctrl K** finds anything: a game by opponent, opening or date, the drill cards of one mistake type, a setting,
+  an action such as *Back up now*. **?** shows every shortcut.
+- **Ctrl 1–5** go to the five places, **Ctrl J** opens the coach, **Ctrl .** hides the menu (focus mode).
+- Deleting games, ticking off a task, taking out a drill card or changing its category shows **Undo** for ten
+  seconds; **Ctrl Z** takes the last of these back.
+- In the drill: **Space** next card, **H** hint, **F** flip the board, **G** open the game, **Z** take back your
+  answer, **Esc** leave a training session.
 
 <p align="center">
   <img src="docs/images/game.png" alt="A game with the evaluation graph and judged moves" width="49%">
@@ -83,8 +92,9 @@ $env:BLUNDERPRINT_DATA = "demo-data"; blunderprint
    games in the app and have solved puzzles count on your Lichess account.
 2. **Games**: press **Sync**. New games are analysed in the background. Over-the-board games: use
    **Paste PGN** or **Open PGN file**.
-3. **Today**: tick off each task, or press **Start** for a countdown. Puzzle, Play and Endgame tasks have
-   buttons that open the right session and tick the task off when you're done.
+3. **Today**: press **Start training**, or work through the plan: tick off each task, or press **Start timer**
+   for a countdown of the task's minutes. Puzzle, Play and Endgame tasks have buttons that open the right
+   session and tick the task off when you're done.
 
 ## How mistakes are judged
 
@@ -117,7 +127,21 @@ Every answer says **why** in chess terms, read off the board:
 - what the line wins or loses, with the moves.
 
 A miss also gets a hint that doesn't give the solution away, for example "Black threatens mate with Qxh2#" or
-"There's a move here that wins a bishop. Start with your checks."
+"There's a move here that wins a bishop. Start with your checks." Before you answer, **H** gives up to three
+hints: what the game move allowed, which piece to move, and where it goes.
+
+### When cards come back
+
+The drill schedules each card by itself with [FSRS](https://github.com/open-spaced-repetition/fsrs4anki/wiki),
+the model modern flashcard apps use. Every answer is graded for you: right first try counts as *Good*, right after
+a hint as *Hard*, wrong or shown the solution as *Again* (back tomorrow). *Too easy* and *Felt hard* change the
+grade. A card comes back when your chance of still knowing it drops to 90 %, so cards you find hard come back
+sooner and easy ones later. **Settings > Training** sets that target, a daily limit (30 cards; a backlog after a
+break spreads over the next days) and your week goal.
+
+A card that asks for a move no human would play, or that is filed under the wrong mistake type, can be fixed
+right in the drill: *Not a human move*, *Wrong category*, *Suspend card*. **Settings > Training** brings taken-out
+cards back.
 
 ## Lichess
 
@@ -164,7 +188,12 @@ in **Settings > Electronic board**, and the board's LEDs light the squares where
 
 Everything is stored in one SQLite file: `%LOCALAPPDATA%\Blunderprint\trainer.db` on Windows,
 `~/Library/Application Support/Blunderprint` on macOS, `~/.local/share/Blunderprint` on Linux.
-**Settings > Open data folder** shows it. Back up that one file to keep your history.
+**Settings > Open data folder** shows it.
+
+Once a day the app copies that file into the `backups` folder next to it and keeps the newest 14 copies.
+**Settings > Your data** makes a backup on demand, restores one (after saving how things are now), and exports
+your games as PGN (with your notes and marked mistakes), your statistics as CSV, and your weekly plan as a
+calendar file for Google Calendar, Outlook or Apple Calendar.
 
 The Anthropic API key and the Lichess token are encrypted with Windows DPAPI (only your Windows account on
 this computer can read them) or kept in the system keyring on macOS and Linux.

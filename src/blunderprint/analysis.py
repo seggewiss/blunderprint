@@ -7,7 +7,6 @@ do to the material balance in the next few moves, plus the game phase and the cl
 """
 from __future__ import annotations
 
-import datetime as dt
 import io
 import math
 import os
@@ -408,9 +407,6 @@ def analyse_and_store(con: sqlite3.Connection, engine: chess.engine.SimpleEngine
 
 # ------------------------------------------------------------------ drill
 
-INTERVALS = [1, 3, 7, 14, 30, 60]
-
-
 ATTEMPT_LIMIT = chess.engine.Limit(depth=16, time=0.8)
 SAME_AS_BEST = 2.0  # win % : below this the move is as good as the engine's, not just good enough
 
@@ -530,17 +526,6 @@ def check_attempt(engine: chess.engine.SimpleEngine, fen: str, move: chess.Move,
 
 
 def schedule(con: sqlite3.Connection, game_id: int, ply: int, success: bool) -> str:
-    row = con.execute("SELECT interval, attempts, successes FROM drill WHERE game_id=? AND ply=?",
-                      (game_id, ply)).fetchone()
-    interval = row["interval"] if row else 0
-    if success:
-        nxt = next((d for d in INTERVALS if d > interval), INTERVALS[-1])
-    else:
-        nxt = 1
-    due = (dt.date.today() + dt.timedelta(days=nxt)).isoformat()
-    con.execute(
-        "UPDATE drill SET interval=?, due=?, attempts=attempts+1, successes=successes+?, last_seen=? WHERE game_id=? AND ply=?",
-        (nxt if success else 0, due, 1 if success else 0, db.today(), game_id, ply),
-    )
-    con.commit()
-    return due
+    """Log an answer to an own-mistake card as Good or Again (srs.py); returns the day it comes back."""
+    from . import srs
+    return srs.review(con, "game", (game_id, ply), srs.GOOD if success else srs.AGAIN).due

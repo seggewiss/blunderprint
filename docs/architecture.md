@@ -10,7 +10,10 @@ src/blunderprint/
 ├── analysis.py      Stockfish analysis: win chances, judgements, mistake categories, drill cards
 ├── human.py         Maia in lc0: the moves humans play; each drill card's human-best move, or set aside
 ├── explain.py       Drill reasons in chess terms: hanging pieces, forks, pins, mate threats, what a line wins
-├── stats.py         Statistics for the Progress and Today tabs
+├── srs.py           Drill schedule (FSRS-5): the review log, grades, undo and regrade, daily limit, suspended cards
+├── stats.py         Statistics for Progress and Today: due cards, focus, the week goal and its run of weeks
+├── backup.py        Daily database copies in the data folder's backups folder, restore
+├── export.py        Games as PGN (notes, marked mistakes), statistics as CSV, the weekly plan as iCalendar
 ├── plan.py          Default weekly plan, milestones, mistake categories and the advice for each
 ├── lichess.py       Lichess API: OAuth (PKCE), puzzles, Board API games, game export
 ├── puzzles.py       Puzzle solving rules, puzzle drill schedule, sessions from plan tasks
@@ -22,9 +25,24 @@ src/blunderprint/
 ├── secret.py        DPAPI (Windows) or system keyring for the API key and the Lichess token
 ├── shortcuts.py     Windows Desktop / Start menu shortcuts for the portable build
 ├── assets/          The app icon
-└── ui/              Qt widgets: one module per tab, plus the board, charts, theme and worker threads
+└── ui/              Qt widgets: one module per screen, plus the board, charts, theme and worker threads
+    ├── main_window.py  The five places, the coach panel, global shortcuts, undo, Train 10 min, daily backup
+    ├── shell.py        Side rail, top bar, Undo toast, coach panel, the page stack
+    ├── palette.py      Ctrl K command palette and the ? shortcut sheet
+    ├── icons.py        The line icons (SVG paths drawn in any colour) and the app icon
     └── eboard_link.py  Bluetooth LE connection (bleak on its own asyncio thread) and the board controller
 ```
+
+## Screens
+
+The side rail holds five places: Today, Train (a tab bar with Drill, Puzzles, Endgames and Play), Games,
+Progress (Charts and the coach's review) and Plan, with Coach and Settings at the bottom. The coach's chat is a
+panel beside whatever is on screen (`CoachPanel` in a splitter), not a place of its own. `MainWindow.go(widget)`
+shows any screen, including one inside Train or Progress; `MainWindow.pages()` lists them all for the self-test.
+
+A screen that changes data the player may regret (delete games, tick a task, take out a card) emits
+`undoable(text, fn)`; the window shows a toast with Undo and keeps `fn` for Ctrl Z. Keep `fn` self-contained:
+it runs after the screen may have refreshed.
 
 ## Layers
 
@@ -59,6 +77,11 @@ file copy, which would miss changes still waiting in the `-wal` file.
    without one. Without lc0 and Maia, the solution is Stockfish's first choice.
 4. `stats` and the Today tab pick the most frequent category in the last 20 analysed games (blunders count
    double) and map it, through `plan.FOCUS`, to advice and Lichess puzzle themes.
+5. Every drill answer goes through `srs.review`: a row in `drill_reviews` (the grade, hints, seconds, and the
+   card's state before, for undo) and the card's cached `due`, `interval`, `stability` and `difficulty`. FSRS
+   works out the interval from the grade and the time since the last review; `srs.spread` moves it a day or two
+   to the quietest nearby day. Puzzle cards use the same log (`kind` 'puzzle'). Reviews carry a UUID v7 `uid`,
+   so the log can later be merged across devices.
 
 ## Online services
 
@@ -83,6 +106,6 @@ Every request sends `pgnio.USER_AGENT`. `BLUNDERPRINT_LICHESS` points the Liches
 
 ## Diagnostics
 
-`blunderprint --selftest <folder>` analyses pending games, screenshots every tab and a game, writes
+`blunderprint --selftest <folder>` analyses pending games, screenshots every screen, the coach panel and a game, writes
 `selftest.txt` and quits. CI runs it against the portable build with `tools/demo_data.py`'s sample games.
 Add `--coachtest` to also run a review and a chat; point `ANTHROPIC_BASE_URL` at a test server to avoid costs.
