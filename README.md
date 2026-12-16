@@ -11,7 +11,7 @@
   <img alt="Python 3.12+" src="https://img.shields.io/badge/python-3.12%2B-blue">
 </p>
 
-<p align="center"><img src="docs/images/today.png" alt="The Today tab: the day's plan, minutes trained and this week's focus" width="820"></p>
+<p align="center"><img src="docs/images/today.png" alt="Today: Start training, the day's plan with a timer per task, this week's minutes and focus" width="820"></p>
 
 Blunderprint is a desktop app for adult improvers. It imports your games from chess.com, Lichess and
 over-the-board PGNs, analyses every move with Stockfish, and sorts each mistake into a category: a hung piece,
@@ -47,8 +47,8 @@ Puzzles, Play, Drill and Endgames also work on a **DGT Pegasus** electronic boar
   answer, **Esc** leave a training session.
 
 <p align="center">
-  <img src="docs/images/game.png" alt="A game with the evaluation graph and judged moves" width="49%">
-  <img src="docs/images/progress.png" alt="The Progress tab: rating, errors per game, accuracy, mistake types" width="49%">
+  <img src="docs/images/game.png" alt="A game opened at a mistake: the move played, the better move and why, the evaluation graph" width="49%">
+  <img src="docs/images/progress.png" alt="Progress: rating, errors per game, accuracy, mistake types" width="49%">
 </p>
 
 ## Install
