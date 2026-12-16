@@ -6,6 +6,12 @@ All notable changes to Blunderprint are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-16
+
+A new desktop layout: a side rail with five places, a shorter Today that starts with *Start training*, and a
+Plan you can read. Drill solutions are now moves a slightly stronger player would find, not engine moves, and
+cards come back on an adaptive schedule. Your games, cards and plan carry over.
+
 ### Added
 
 - A side rail with five places: Today, Train (Drill, Puzzles, Endgames, Play), Games, Progress and Plan. The
@@ -101,5 +107,6 @@ its features are all here.
 - The automatic weekly coach review is off by default. Tick it in Settings > AI coach.
 - The environment variables are now `BLUNDERPRINT_DATA` and `BLUNDERPRINT_LICHESS`.
 
-[Unreleased]: https://github.com/seggewiss/blunderprint/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/seggewiss/blunderprint/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/seggewiss/blunderprint/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/seggewiss/blunderprint/releases/tag/v1.0.0
