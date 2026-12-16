@@ -1,65 +1,50 @@
-"""Main window: tabs, background analysis queue, sync, status bar."""
+"""Main window: five places in a side rail, the coach beside any screen, background analysis and sync, and the
+keyboard: Ctrl K finds anything, ? shows every shortcut, Ctrl Z undoes the last action."""
 from __future__ import annotations
 
 import datetime as dt
+import json
 import os
 import sys
+import time
 import traceback
+from collections.abc import Callable
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
     QInputDialog,
-    QLabel,
     QMainWindow,
     QMessageBox,
-    QProgressBar,
-    QPushButton,
+    QSplitter,
     QTabWidget,
+    QVBoxLayout,
     QWidget,
 )
 
-from .. import __version__, coach, db, lichess
+from .. import __version__, backup, coach, db, lichess, puzzles, srs, stats
 from . import theme
 from .coach_tab import CoachTab
 from .drill import DrillTab
 from .eboard_link import controller as eboard_controller
 from .endgames_tab import EndgamesTab
 from .games import GamesTab
+from .icons import app_icon
+from .palette import Command, CommandPalette, ShortcutSheet
 from .plan_tab import PlanTab
 from .play_tab import PlayTab
 from .progress import ProgressTab
 from .puzzles_tab import PuzzlesTab
 from .settings_tab import SettingsTab
-from .today import TodayTab
+from .shell import PLACES, CoachPanel, PageStack, Rail, Toast, TopBar
+from .today import TRAIN_CARDS, TRAIN_PUZZLES, TRAIN_TITLE, TodayTab
 from .workers import AnalysisWorker, SyncWorker
 
 APP_TITLE = "Blunderprint"
 
-
-def app_icon() -> QIcon:
-    ico = db.asset("icon.ico")
-    if ico.exists():
-        return QIcon(str(ico))
-    icon = QIcon()
-    for size in (16, 32, 48, 256):
-        pm = QPixmap(size, size)
-        pm.fill(Qt.transparent)
-        p = QPainter(pm)
-        p.setRenderHint(QPainter.Antialiasing)
-        p.setBrush(QColor(theme.ACCENT))
-        p.setPen(Qt.NoPen)
-        p.drawRoundedRect(0, 0, size, size, size * 0.2, size * 0.2)
-        p.setPen(QColor("white"))
-        f = QFont("Segoe UI Symbol")
-        f.setPixelSize(int(size * 0.78))
-        p.setFont(f)
-        p.drawText(pm.rect(), Qt.AlignCenter, "♞")
-        p.end()
-        icon.addPixmap(pm)
-    return icon
+__all__ = ["APP_TITLE", "MainWindow", "app_icon", "run"]
 
 
 class MainWindow(QMainWindow):
@@ -70,8 +55,6 @@ class MainWindow(QMainWindow):
         self.resize(1400, 900)
         db.db()
 
-        self.tabs = QTabWidget()
-        self.tabs.setDocumentMode(True)
         self.today = TodayTab()
         self.games = GamesTab()
         self.drill = DrillTab()
@@ -82,65 +65,118 @@ class MainWindow(QMainWindow):
         self.coach = CoachTab()
         self.plan = PlanTab()
         self.settings = SettingsTab()
-        for w, name in ((self.today, "Today"), (self.games, "Games"), (self.play, "Play"), (self.puzzles, "Puzzles"),
-                        (self.endgames, "Endgames"), (self.drill, "Drill"), (self.progress_tab, "Progress"), (self.coach, "Coach"),
-                        (self.plan, "Plan"), (self.settings, "Settings")):
-            self.tabs.addTab(w, name)
-        self.setCentralWidget(self.tabs)
-        self.tabs.currentChanged.connect(self._tab_changed)
 
-        self.today.openDrill.connect(lambda: self.tabs.setCurrentWidget(self.drill))
-        self.today.openSettings.connect(lambda: self.tabs.setCurrentWidget(self.settings))
-        self.today.openCoach.connect(lambda: self.tabs.setCurrentWidget(self.coach))
+        # Train: the four ways to train under one place
+        self.train_tabs = QTabWidget()
+        self.train_tabs.setDocumentMode(True)
+        for w, name in ((self.drill, "Drill"), (self.puzzles, "Puzzles"), (self.endgames, "Endgames"),
+                        (self.play, "Play")):
+            self.train_tabs.addTab(w, name)
+        # Progress: the charts and the coach's weekly review; the coach's chat is a panel beside any screen
+        self.review_page = QWidget()
+        rl = QVBoxLayout(self.review_page)
+        rl.setContentsMargins(24, 16, 24, 16)
+        rl.addWidget(self.coach.review_card)
+        self.progress_tabs = QTabWidget()
+        self.progress_tabs.setDocumentMode(True)
+        self.progress_tabs.addTab(self.progress_tab, "Charts")
+        self.progress_tabs.addTab(self.review_page, "Coach review")
+        self.coach.setParent(self)
+        self.coach.hide()
+
+        self.places: dict[str, QWidget] = {"today": self.today, "train": self.train_tabs, "games": self.games,
+                                           "progress": self.progress_tabs, "plan": self.plan,
+                                           "settings": self.settings}
+        self.stack = PageStack()
+        for w in self.places.values():
+            self.stack.addWidget(w)
+        self.rail = Rail()
+        self.rail.chosen.connect(self._rail_chosen)
+        self.topbar = TopBar()
+        self.topbar.searchRequested.connect(self.open_palette)
+        self.topbar.stopRequested.connect(self._cancel)
+        self.topbar.demo.setVisible("demo" in str(db.data_dir()).lower())
+        self.coach_panel = CoachPanel(self.coach.chat_card)
+        self.coach_panel.closed.connect(lambda: self.toggle_coach(False))
+        self.coach_panel.hide()
+        self.split = QSplitter(Qt.Orientation.Horizontal)
+        self.split.setChildrenCollapsible(False)
+        self.split.addWidget(self.stack)
+        self.split.addWidget(self.coach_panel)
+        self.split.setStretchFactor(0, 1)
+
+        central = QWidget()
+        h = QHBoxLayout(central)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(0)
+        h.addWidget(self.rail)
+        right = QVBoxLayout()
+        right.setContentsMargins(0, 0, 0, 0)
+        right.setSpacing(0)
+        right.addWidget(self.topbar)
+        right.addWidget(self.split, 1)
+        h.addLayout(right, 1)
+        self.setCentralWidget(central)
+        self.toast = Toast(central)
+        # the old names: the activity area in the top bar took over from the status bar
+        self.status, self.bar, self.cancel, self.eboard_label = (self.topbar, self.topbar.bar, self.topbar.stop,
+                                                                 self.topbar.eboard)
+
+        self.train_tabs.currentChanged.connect(lambda _i: self._refresh_current())
+        self.progress_tabs.currentChanged.connect(lambda _i: self._refresh_current())
+        self.today.openDrill.connect(lambda: self.go(self.drill))
+        self.today.openSettings.connect(lambda: self.go(self.settings))
+        self.today.openCoach.connect(lambda: self.go(self.review_page))
         self.today.startPuzzles.connect(self.start_puzzles)
         self.today.startGame.connect(self.start_game)
         self.today.startEndgames.connect(self.start_endgames)
+        self.today.startTraining.connect(self.start_training)
+        self.today.drillCategory.connect(self.drill_category)
+        self.today.openGameAt.connect(self.games.open_game_at)
+        self.today.undoable.connect(self.offer_undo)
         self.endgames.dataChanged.connect(self._soon_refresh)
         self.today.openGame.connect(self.games.open_game)
-        self.play.openSettings.connect(lambda: self.tabs.setCurrentWidget(self.settings))
+        self.play.openSettings.connect(lambda: self.go(self.settings))
         self.play.dataChanged.connect(self._soon_refresh)
         self.play.openGame.connect(self.games.open_game)
         self.play.gameImported.connect(self._game_imported)
-        self.play.tabText.connect(lambda text: self.tabs.setTabText(self.tabs.indexOf(self.play), text))
+        self.play.tabText.connect(lambda text: self.train_tabs.setTabText(self.train_tabs.indexOf(self.play), text))
         self.play.notice.connect(self._notice)
-        self.puzzles.openSettings.connect(lambda: self.tabs.setCurrentWidget(self.settings))
+        self.puzzles.openSettings.connect(lambda: self.go(self.settings))
         self.puzzles.dataChanged.connect(self._soon_refresh)
-        self.coach.openSettings.connect(lambda: self.tabs.setCurrentWidget(self.settings))
+        self.puzzles.sessionClosed.connect(self._puzzle_session_closed)
+        self.coach.openSettings.connect(lambda: self.go(self.settings))
         self.coach.dataChanged.connect(self._soon_refresh)
         self.coach.reviewWritten.connect(self._review_written)
         self.games.analyseRequested.connect(self.request_analysis)
         self.games.syncRequested.connect(self.sync)
         self.games.dataChanged.connect(self._soon_refresh)
+        self.games.undoable.connect(self.offer_undo)
         self.drill.openGame.connect(self.games.open_game)
         self.drill.dataChanged.connect(self._soon_refresh)
+        self.drill.askCoach.connect(self._ask_coach)
+        self.drill.undoable.connect(self.offer_undo)
+        self.drill.sessionEnded.connect(self._drill_session_ended)
+        self.drill.focusRequested.connect(lambda: self.toggle_focus(True))
         self.progress_tab.openGame.connect(self.games.open_game)
         self.plan.dataChanged.connect(self._soon_refresh)
+        self.plan.askCoach.connect(self._ask_coach)
+        self.plan.undoable.connect(self.offer_undo)
         self.settings.changed.connect(self._soon_refresh)
+        self.settings.undoable.connect(self.offer_undo)
+        self.settings.notice.connect(lambda text: self.toast.show_message(text, seconds=6))
         self.settings.reanalyseAll.connect(
             lambda: self.request_analysis([r[0] for r in db.db().execute("SELECT id FROM games ORDER BY date DESC")]))
 
-        bar = self.statusBar()
-        bar.setStyleSheet(f"QStatusBar {{ background: {theme.SURFACE}; border-top: 1px solid {theme.BORDER}; }}")
-        status = QWidget()
-        sl = QHBoxLayout(status)
-        sl.setContentsMargins(8, 2, 8, 2)
-        self.status = QLabel("Ready")
-        self.status.setObjectName("muted")
-        self.bar = QProgressBar()
-        self.bar.setFixedWidth(220)
-        self.bar.setRange(0, 100)
-        self.bar.hide()
-        self.cancel = QPushButton("Stop")
-        self.cancel.hide()
-        self.cancel.clicked.connect(self._cancel)
-        self.eboard_label = QLabel()
-        self.eboard_label.setObjectName("muted")
-        self.eboard_label.hide()
-        sl.addWidget(self.status, 1)
-        sl.addWidget(self.eboard_label)
-        sl.addWidget(self.bar)
-        sl.addWidget(self.cancel)
-        bar.addWidget(status, 1)
+        keys: list[tuple[str, Callable[[], None]]] = [
+            ("Ctrl+K", self.open_palette), ("Ctrl+J", self.toggle_coach), ("Ctrl+Z", self.undo),
+            ("?", self.show_keys), ("F1", self.show_keys), ("Ctrl+.", self.toggle_focus),
+            ("Ctrl+,", lambda: self.go(self.settings)),
+        ]
+        keys += [(seq, lambda k=key: self.go(self.places[k])) for key, _l, _i, seq in PLACES]
+        for seq, fn in keys:
+            QShortcut(QKeySequence(seq), self).activated.connect(fn)
+
         eb = eboard_controller()
         eb.status.connect(self._eboard_status)
         if "--selftest" not in sys.argv:
@@ -148,6 +184,10 @@ class MainWindow(QMainWindow):
 
         self.worker: AnalysisWorker | None = None
         self.sync_worker: SyncWorker | None = None
+        self._cards_before = 0
+        self._undo: Callable[[], None] | None = None
+        self._train: dict | None = None
+        self._focus = False
         self._refresh_timer = QTimer(self)
         self._refresh_timer.setSingleShot(True)
         self._refresh_timer.timeout.connect(self._refresh_current)
@@ -155,15 +195,226 @@ class MainWindow(QMainWindow):
         self._midnight = QTimer(self)
         self._midnight.timeout.connect(self._check_day)
         self._midnight.start(60_000)
-        self._refresh_current()
+        self.go(self.today)
 
         pending = [r[0] for r in db.db().execute("SELECT id FROM games WHERE analyzed=0 ORDER BY date DESC")]
         if pending and db.get("auto_analyze") == "1":
             QTimer.singleShot(800, lambda: self.request_analysis(pending))
         elif "--selftest" not in sys.argv:
             QTimer.singleShot(4000, self._maybe_review)
-        if "--selftest" not in sys.argv and lichess.can_play():
-            QTimer.singleShot(2500, self.play.check_ongoing)  # a game left going on when the app was closed
+        if "--selftest" not in sys.argv:
+            QTimer.singleShot(3000, self._daily_backup)
+            if lichess.can_play():
+                QTimer.singleShot(2500, self.play.check_ongoing)  # a game left going on when the app was closed
+
+    # ------------------------------------------------------------------ places
+    def _rail_chosen(self, key: str) -> None:
+        if key == "coach":
+            self.toggle_coach()
+            return
+        if key == "games":
+            db.put("games_seen_at", dt.datetime.now().isoformat(timespec="seconds"))
+        self.go(self.places[key])
+
+    def place_of(self, w: QWidget) -> str:
+        if self.train_tabs.indexOf(w) >= 0 or w is self.train_tabs:
+            return "train"
+        if self.progress_tabs.indexOf(w) >= 0 or w is self.progress_tabs:
+            return "progress"
+        return next((k for k, v in self.places.items() if v is w), "today")
+
+    def go(self, w: QWidget) -> None:
+        """Show a screen: a place, or one of the screens inside Train or Progress."""
+        if w is self.coach:
+            self.toggle_coach(True)
+            return
+        if self.train_tabs.indexOf(w) >= 0:
+            self.train_tabs.setCurrentWidget(w)
+        elif self.progress_tabs.indexOf(w) >= 0:
+            self.progress_tabs.setCurrentWidget(w)
+        key = self.place_of(w)
+        self.stack.setCurrentWidget(self.places[key])
+        self.rail.select(key)
+        self._refresh_current()
+
+    def current(self) -> QWidget:
+        """The screen on show (for Train and Progress, the one inside)."""
+        w = self.stack.currentWidget()
+        if isinstance(w, QTabWidget):
+            w = w.currentWidget()
+        return w if w is not None else self.today
+
+    def pages(self) -> list[tuple[str, QWidget]]:
+        """Every screen, in rail order."""
+        return [("today", self.today), ("drill", self.drill), ("puzzles", self.puzzles), ("endgames", self.endgames),
+                ("play", self.play), ("games", self.games), ("progress", self.progress_tab),
+                ("coach review", self.review_page), ("plan", self.plan), ("settings", self.settings)]
+
+    def toggle_coach(self, show: bool | None = None) -> None:
+        show = not self.coach_panel.isVisible() if show is None else show
+        self.coach_panel.setVisible(show)
+        self.rail.buttons["coach"].setChecked(show)
+        if show:
+            if self.split.sizes()[1] < 360:
+                total = sum(self.split.sizes())
+                self.split.setSizes([max(400, total - 460), 460])
+            self.coach.refresh()
+            self.coach.input.setFocus()
+
+    def toggle_focus(self, on: bool | None = None) -> None:
+        """Focus mode: only the screen, without the rail and the top bar."""
+        self._focus = not self._focus if on is None else on
+        self.rail.setVisible(not self._focus)
+        self.topbar.setVisible(not self._focus)
+        if self._focus:
+            self.toast.show_message("Focus mode. Ctrl . brings the menu back.", seconds=4)
+
+    # ------------------------------------------------------------------ keyboard, palette, undo
+    def show_keys(self) -> None:
+        cur = self.current()
+        name = next((n for n, w in self.pages() if w is cur), "")
+        first = {"drill": "In a drill", "puzzles": "Puzzles", "games": "In a game", "plan": "In the plan"}.get(name, "Anywhere")
+        ShortcutSheet(first, self).exec()
+
+    def open_palette(self) -> None:
+        CommandPalette(self.commands, self).exec()
+
+    def commands(self, query: str) -> list[Command]:
+        """What the palette can find: actions, drill cards by mistake type, games, settings and places."""
+        con = db.db()
+        due = stats.drill_due(con)
+        out = [
+            Command(TRAIN_TITLE, "Actions", self.start_training, f"{due} due" if due else "",
+                    words="start training session drill puzzles"),
+            Command("Open the drill", "Actions", lambda: self.go(self.drill), keys="Ctrl 2", words="cards review"),
+            Command("Puzzles on this week's theme", "Actions", self._focus_puzzles, words="lichess tactics"),
+            Command("Endgames", "Actions", self.start_endgames, words="tablebase practice"),
+            Command("Play a game on Lichess", "Actions", lambda: self.go(self.play), words="opponent online"),
+            Command("Ask the coach", "Actions", lambda: self.toggle_coach(True), keys="Ctrl J", words="ai claude chat"),
+            Command("Sync chess.com games", "Actions", lambda: self.sync("chess.com"), words="import download"),
+            Command("Sync Lichess games", "Actions", lambda: self.sync("lichess"), words="import download"),
+            Command("Paste PGN", "Actions", self._paste_pgn, words="import game"),
+            Command("Log other training", "Actions", self.today.log_other, words="club minutes time"),
+            Command("Add a task to the plan", "Actions", self._add_plan_task, words="week schedule new"),
+            Command("Back up now", "Actions", self.settings.backup_now, words="backup copy database save"),
+            Command("Export games as PGN", "Actions", self.settings.export_pgn, words="download save notes"),
+            Command("Export statistics as CSV", "Actions", self.settings.export_csv, words="spreadsheet excel"),
+            Command("Export plan as calendar", "Actions", self.settings.export_ics, words="ics ical google outlook"),
+            Command("Keyboard shortcuts", "Actions", self.show_keys, keys="?", words="keys help"),
+            Command("Focus mode", "Actions", self.toggle_focus, keys="Ctrl .", words="quiet distraction"),
+        ]
+        for cat, n in con.execute(
+                """SELECT COALESCE(m.user_category, m.category) AS cat, COUNT(*) FROM drill d
+                   JOIN moves m ON m.game_id=d.game_id AND m.ply=d.ply JOIN games g ON g.id=d.game_id
+                   WHERE g.user_color IS NOT NULL AND d.suspended IS NULL GROUP BY cat ORDER BY COUNT(*) DESC"""):
+            if cat:
+                out.append(Command(f"Drill only {cat} cards", "Cards", lambda c=cat: self.drill_category(c),
+                                   f"{n} card{'s' if n != 1 else ''}", words="mistakes practise"))
+        out += self._game_commands(con, query)
+        for name, section in self.settings.sections():
+            out.append(Command(name, "Settings", lambda s=section: self._open_setting(s), "Settings",
+                               words="options preferences"))
+        for key, label, _i, seq in PLACES:
+            out.append(Command(label, "Go to", lambda k=key: self.go(self.places[k]), keys=seq.replace("+", " ")))
+        out.append(Command("Coach review", "Go to", lambda: self.go(self.review_page), words="weekly"))
+        out.append(Command("Milestones", "Go to", lambda: self._plan_page(self.plan.milestones),
+                           words="phase goals plan"))
+        out.append(Command("Books and courses", "Go to", lambda: self._plan_page(self.plan.books),
+                           words="resources workbook plan"))
+        out.append(Command("Settings", "Go to", lambda: self.go(self.settings), keys="Ctrl ,"))
+        return out
+
+    def _game_commands(self, con, query: str) -> list[Command]:
+        words = [w for w in query.lower().split() if len(w) >= 2 and w not in ("vs", "game", "games")]
+        if not words:
+            rows = con.execute("SELECT * FROM games ORDER BY date DESC, end_time DESC LIMIT 5").fetchall()
+        else:
+            cond = " AND ".join(["LOWER(COALESCE(white,'') || ' ' || COALESCE(black,'') || ' ' || COALESCE(opening,'') "
+                                 "|| ' ' || COALESCE(date,'') || ' ' || COALESCE(time_class,'')) LIKE ?"] * len(words))
+            rows = con.execute(f"SELECT * FROM games WHERE {cond} ORDER BY date DESC LIMIT 12",
+                               [f"%{w}%" for w in words]).fetchall()
+        out = []
+        for g in rows:
+            opp = g["opponent"] or (g["black"] if g["user_color"] == "white" else g["white"])
+            bits = [stats.short_date(g["date"]) if g["date"] else "", g["time_class"] or "", g["opening"] or ""]
+            out.append(Command(f"vs {opp}", "Games", lambda gid=g["id"]: self._open_game(gid),
+                               " · ".join(b for b in bits if b), words=f"{g['white']} {g['black']} game"))
+        return out
+
+    def _plan_page(self, page: QWidget) -> None:
+        self.go(self.plan)
+        self.plan.show_page(page)
+
+    def _add_plan_task(self) -> None:
+        self._plan_page(self.plan.week)
+        self.plan.week.add_task()
+
+    def _open_game(self, game_id: int) -> None:
+        self.games.open_game(game_id)
+
+    def _open_setting(self, section: QWidget) -> None:
+        self.go(self.settings)
+        self.settings.show_section(section)
+
+    def _paste_pgn(self) -> None:
+        self.go(self.games)
+        self.games.paste_pgn()
+
+    def offer_undo(self, text: str, fn: Callable[[], None]) -> None:
+        """The last action can be taken back with Ctrl Z, and with the toast's Undo while it shows (empty text: no
+        toast)."""
+        self._undo = fn
+        if text:
+            self.toast.show_message(text, self.undo)
+
+    def undo(self) -> None:
+        fn, self._undo = self._undo, None
+        self.toast.hide()
+        if fn is None:
+            self.toast.show_message("Nothing to undo.", seconds=3)
+            return
+        fn()
+        self._soon_refresh()
+
+    # ------------------------------------------------------------------ training
+    def start_training(self) -> None:
+        """Train 10 min: your due drill cards first, then puzzles on this week's theme."""
+        con = db.db()
+        cards = min(stats.drill_due(con), TRAIN_CARDS)
+        self._train = {"started": time.monotonic()}
+        if cards:
+            self.go(self.drill)
+            self.drill.start_session(cards, TRAIN_TITLE)
+        else:
+            self._train_puzzles()
+
+    def _drill_session_ended(self, finished: bool) -> None:
+        if self._train is None:
+            return
+        if finished:
+            self._train_puzzles()
+        else:
+            self._train = None
+
+    def _train_puzzles(self) -> None:
+        themes, why = puzzles.focus_themes(db.db())
+        self.go(self.puzzles)
+        self.puzzles.start_session(puzzles.Session(themes=themes, count=TRAIN_PUZZLES, why=why, title=TRAIN_TITLE))
+        self.toast.show_message(f"Next: {TRAIN_PUZZLES} puzzles on this week's theme.", seconds=5)
+
+    def _puzzle_session_closed(self, session) -> None:
+        if self._train is not None and session.title == TRAIN_TITLE:
+            minutes = round((time.monotonic() - self._train["started"]) / 60)
+            self._train = None
+            self.toast.show_message(f"Training done: about {max(1, minutes)} min. See you tomorrow.", seconds=8)
+
+    def drill_category(self, category: str) -> None:
+        self.go(self.drill)
+        self.drill.filter_category(category)
+
+    def _focus_puzzles(self) -> None:
+        themes, why = puzzles.focus_themes(db.db())
+        self.start_puzzles(puzzles.Session(themes=themes, count=10, why=why, title="This week's theme"))
 
     # ------------------------------------------------------------------ coach
     def _maybe_review(self) -> None:
@@ -177,18 +428,19 @@ class MainWindow(QMainWindow):
 
     def _review_written(self, headline: str) -> None:
         self.status.setText(f"New coach review: {headline}")
+        self.toast.show_message("Your coach's weekly review is ready (Progress › Coach review).", seconds=8)
         self._soon_refresh()
 
     def start_puzzles(self, session) -> None:
-        self.tabs.setCurrentWidget(self.puzzles)
+        self.go(self.puzzles)
         self.puzzles.start_session(session)
 
     def start_game(self, session) -> None:
-        self.tabs.setCurrentWidget(self.play)
+        self.go(self.play)
         self.play.start(session)
 
     def start_endgames(self) -> None:
-        self.tabs.setCurrentWidget(self.endgames)
+        self.go(self.endgames)
         if self.endgames.state in ("idle", "over"):
             self.endgames.start_topic()
 
@@ -208,13 +460,25 @@ class MainWindow(QMainWindow):
             QApplication.alert(self, 0)
 
     # ------------------------------------------------------------------ refresh
-    def _tab_changed(self, _i) -> None:
-        self._refresh_current()
-
     def _refresh_current(self) -> None:
-        w = self.tabs.currentWidget()
-        if hasattr(w, "refresh"):
+        w = self.current()
+        if w is self.review_page:
+            self.coach.refresh()
+        elif hasattr(w, "refresh"):
             w.refresh()
+        self._badges()
+
+    def _badges(self) -> None:
+        con = db.db()
+        due = stats.drill_due(con)
+        self.rail.buttons["train"].set_badge(str(due) if due else "")
+        seen = db.get("games_seen_at") or ""
+        new = con.execute("SELECT COUNT(*) FROM games WHERE imported_at > ?", (seen,)).fetchone()[0] if seen else 0
+        self.rail.buttons["games"].set_badge(f"{new} new" if new else "", muted=True)
+
+    def _ask_coach(self, question: str) -> None:
+        self.toggle_coach(True)
+        self.coach.ask_in_new_chat(question)
 
     def _soon_refresh(self) -> None:
         self._refresh_timer.start(400)
@@ -223,14 +487,27 @@ class MainWindow(QMainWindow):
         if dt.date.today() != self._day:
             self._day = dt.date.today()
             self._refresh_current()
+            self._daily_backup()
+
+    def _daily_backup(self) -> None:
+        if not backup.due():
+            return
+        try:
+            backup.make(db.db())
+        except Exception as exc:  # a full disk or a locked folder: say so, but never stop the app
+            self.status.setText(f"The daily backup failed: {exc}")
 
     # ------------------------------------------------------------------ analysis
+    def _drill_cards(self) -> int:
+        return db.db().execute("SELECT COUNT(*) FROM drill").fetchone()[0]
+
     def request_analysis(self, ids: list) -> None:
         if not ids:
             return
         if self.worker is not None and self.worker.isRunning():
             self.worker.add(ids)
             return
+        self._cards_before = self._drill_cards()
         self.worker = AnalysisWorker(ids, self)
         self.worker.progress.connect(self._progress)
         self.worker.gameDone.connect(self._game_done)
@@ -258,7 +535,14 @@ class MainWindow(QMainWindow):
         done = self.worker.done if self.worker else 0
         self.bar.hide()
         self.cancel.hide()
-        self.status.setText(f"Analysis finished: {done} game(s)." if done else "Ready")
+        new = max(0, self._drill_cards() - self._cards_before)
+        if done:
+            text = (f"Analysis finished: {done} game{'s' if done != 1 else ''}, "
+                    f"{new} new drill card{'s' if new != 1 else ''}.")
+            self.status.setText(text)
+            self.toast.show_message(text, seconds=8)
+        else:
+            self.status.setText("Ready")
         self._soon_refresh()
         if "--selftest" not in sys.argv:
             QTimer.singleShot(1500, self._maybe_review)
@@ -304,7 +588,7 @@ class MainWindow(QMainWindow):
         if self.play.state == "playing" and QMessageBox.question(
                 self, APP_TITLE, "A game is going on on Lichess. If you close the app, your clock keeps running; "
                 "you can continue the game when you start the app again, or on lichess.org.\n\nClose anyway?"
-        ) != QMessageBox.Yes:
+        ) != QMessageBox.StandardButton.Yes:
             e.ignore()
             return
         self.play.shutdown()
@@ -364,14 +648,12 @@ def _offer_shortcuts(win: MainWindow) -> None:
     db.put("shortcut_asked", "1")
     answer = QMessageBox.question(win, APP_TITLE, "Add Blunderprint to your Desktop and Start menu?\n\n"
                                   "(You can do this later in Settings.)")
-    if answer == QMessageBox.Yes:
+    if answer == QMessageBox.StandardButton.Yes:
         win.settings.make_shortcuts()
 
 
 def _selftest(app: QApplication, win: MainWindow, out) -> None:
-    """Diagnostics: wait for pending analysis, screenshot every tab and one game, write a report."""
-    import time
-
+    """Diagnostics: wait for pending analysis, screenshot every screen and one game, write a report."""
     from .. import analysis
 
     out.mkdir(parents=True, exist_ok=True)
@@ -387,16 +669,23 @@ def _selftest(app: QApplication, win: MainWindow, out) -> None:
     report.append(f"games: {total}, analysed: {analysed}")
     for g in con.execute("SELECT id, white, black, accuracy, n_blunders FROM games"):
         report.append(f"  game {g['id']}: {g['white']} vs {g['black']} accuracy={g['accuracy']} blunders={g['n_blunders']}")
+    report.append(f"drill: {stats.drill_due(con)} due, retention {srs.retention(con)}, "
+                  f"limit {srs.daily_limit(con)}")
 
     def pump():
         for _ in range(15):
             app.processEvents()
             time.sleep(0.03)
 
-    for t in range(win.tabs.count()):
-        win.tabs.setCurrentIndex(t)
+    for t, (name, w) in enumerate(win.pages()):
+        win.go(w)
         pump()
-        win.grab().save(str(out / f"tab_{t}_{win.tabs.tabText(t).lower()}.png"))
+        win.grab().save(str(out / f"tab_{t}_{name.replace(' ', '_')}.png"))
+    win.go(win.today)
+    win.toggle_coach(True)
+    pump()
+    win.grab().save(str(out / "coach_panel.png"))
+    win.toggle_coach(False)
     first = con.execute("SELECT id FROM games ORDER BY id LIMIT 1").fetchone()
     if first:
         win.games.open_game(first[0])
@@ -411,8 +700,6 @@ def _selftest(app: QApplication, win: MainWindow, out) -> None:
 
 def _coach_selftest(app: QApplication, win: MainWindow, out, pump) -> list[str]:
     """Run a review, apply its plan changes and hold a two-question chat (point ANTHROPIC_BASE_URL at a test server)."""
-    import json
-    import time
 
     def wait(worker, seconds: int = 120) -> None:
         deadline = time.time() + seconds
@@ -423,7 +710,7 @@ def _coach_selftest(app: QApplication, win: MainWindow, out, pump) -> list[str]:
 
     con = db.db()
     lines = [f"coach: credentials={coach.has_credentials()}"]
-    win.tabs.setCurrentWidget(win.coach)
+    win.go(win.review_page)
     pump()
     tasks_before = con.execute("SELECT COUNT(*) FROM plan_tasks").fetchone()[0]
     t0, marks = time.time(), {}
@@ -443,16 +730,17 @@ def _coach_selftest(app: QApplication, win: MainWindow, out, pump) -> list[str]:
         row, _rv = coach.latest_review(con)
         tasks_after = con.execute("SELECT COUNT(*) FROM plan_tasks").fetchone()[0]
         lines.append(f"plan tasks {tasks_before} -> {tasks_after}, applied {json.loads(row['applied'])}")
+    win.toggle_coach(True)
     for q in ("What should I focus on this week?", "And is it worth buying anything?"):
         win.coach.send(q)
         wait(win.coach.chat_worker)
         lines.append(f"chat after '{q}': {len(win.coach.messages)} messages, status: {win.coach.chat_status.text()}")
     pump()
     win.grab().save(str(out / "coach.png"))
-    win.tabs.setCurrentWidget(win.today)
+    win.go(win.today)
     pump()
     win.grab().save(str(out / "today_after_review.png"))
-    win.tabs.setCurrentWidget(win.settings)
+    win.go(win.settings)
     pump()
     win.grab().save(str(out / "settings_after.png"))
     total, month = coach.spent(con)

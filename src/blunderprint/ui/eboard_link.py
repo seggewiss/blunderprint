@@ -10,6 +10,7 @@ import traceback
 import weakref
 
 import chess
+import shiboken6
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from .. import db, eboard
@@ -315,6 +316,9 @@ class EBoardController(QObject):
             pass
 
     def _choose_target(self) -> None:
+        # A Python wrapper can outlive its widget (a closed game window, an earlier main window): skip and forget those
+        for b in [b for b in self.boards if not shiboken6.isValid(b)]:
+            self.boards.discard(b)
         shown = [b for b in self.boards if b.follow_eboard and b.isVisible()]
         shown.sort(key=lambda b: not b.interactive)  # prefer the one waiting for a move
         target = shown[0] if shown else None
@@ -382,6 +386,8 @@ class EBoardController(QObject):
             return f"copy the lit move onto the board ({chess.square_name(lm.from_square)}–" \
                    f"{chess.square_name(lm.to_square)})"
         names = ", ".join(chess.square_name(s) for s in sorted(diff))
+        if not self.tracker.armed:
+            return f"finish setting up the position ({names} still differ); moves count once it matches"
         return f"board differs from the screen on {names}"
 
     def status_line(self) -> str:

@@ -6,6 +6,8 @@ import os
 import shutil
 import sqlite3
 import sys
+import time
+import uuid
 from pathlib import Path
 
 APP_NAME = "Blunderprint"
@@ -156,6 +158,20 @@ CREATE TABLE IF NOT EXISTS drill (
     last_seen TEXT,
     PRIMARY KEY (game_id, ply)
 );
+-- A drill card's human-best move (human.py) for one Maia level; uci NULL: only an engine finds the fix
+CREATE TABLE IF NOT EXISTS drill_human (
+    game_id    INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+    ply        INTEGER NOT NULL,
+    level      INTEGER NOT NULL,
+    uci        TEXT,
+    san        TEXT,
+    line       TEXT,
+    cp         INTEGER,
+    game_cp    INTEGER,
+    p          REAL,
+    considered TEXT,
+    PRIMARY KEY (game_id, ply)
+);
 CREATE TABLE IF NOT EXISTS training_log (
     id        INTEGER PRIMARY KEY AUTOINCREMENT,
     date      TEXT NOT NULL,
@@ -225,6 +241,15 @@ CREATE TABLE IF NOT EXISTS puzzle_attempts (
     rating_after INTEGER
 );
 CREATE INDEX IF NOT EXISTS puzzle_attempts_date ON puzzle_attempts(date);
+CREATE TABLE IF NOT EXISTS resources (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    sort     INTEGER NOT NULL,
+    title    TEXT NOT NULL,
+    author   TEXT,
+    kind     TEXT NOT NULL,
+    status   TEXT NOT NULL,
+    progress TEXT
+);
 CREATE TABLE IF NOT EXISTS puzzle_drill (
     puzzle_id TEXT PRIMARY KEY REFERENCES puzzles(id) ON DELETE CASCADE,
     due       TEXT,
@@ -233,7 +258,39 @@ CREATE TABLE IF NOT EXISTS puzzle_drill (
     successes INTEGER DEFAULT 0,
     last_seen TEXT
 );
+-- Every answer in the Drill (srs.py). The log is the record of what happened; the due date, interval, stability and
+-- difficulty on drill and puzzle_drill are a cache worked out from it. A game card is named by the game's hash and
+-- the ply rather than its row id, so the log still fits when the game is imported again or on another device.
+CREATE TABLE IF NOT EXISTS drill_reviews (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    uid        TEXT UNIQUE NOT NULL,
+    kind       TEXT NOT NULL,
+    game_hash  TEXT,
+    ply        INTEGER,
+    puzzle_id  TEXT,
+    at         TEXT NOT NULL,
+    grade      INTEGER NOT NULL,
+    auto       INTEGER NOT NULL DEFAULT 1,
+    hints      INTEGER NOT NULL DEFAULT 0,
+    seconds    REAL,
+    elapsed    INTEGER,
+    interval   INTEGER,
+    stability  REAL,
+    difficulty REAL,
+    prev       TEXT
+);
+CREATE INDEX IF NOT EXISTS drill_reviews_at ON drill_reviews(at);
 """
+
+# Columns added after a table was first released: (table, column, type). _migrate adds the ones a database lacks.
+ADDED_COLUMNS = [
+    ("drill", "stability", "REAL"),
+    ("drill", "difficulty", "REAL"),
+    ("drill", "suspended", "TEXT"),        # NULL: in the drill; else why it's out ('not human', 'suspended')
+    ("puzzle_drill", "stability", "REAL"),
+    ("puzzle_drill", "difficulty", "REAL"),
+    ("puzzle_drill", "suspended", "TEXT"),
+]
 
 
 def connect() -> sqlite3.Connection:
@@ -275,6 +332,9 @@ def init(con: sqlite3.Connection) -> None:
 
 def _migrate(con: sqlite3.Connection, plan) -> None:
     """Bring older databases up to date without touching what the player changed themselves."""
+    for table, column, kind in ADDED_COLUMNS:
+        if column not in {r[1] for r in con.execute(f"PRAGMA table_info({table})")}:
+            con.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
     # 1.3: the puzzle tasks now run in the app's Puzzles tab
     con.execute("UPDATE plan_tasks SET detail=? WHERE detail=?", (plan._PUZZLES, plan.PUZZLES_V1))
     con.execute("UPDATE plan_tasks SET title=? WHERE title=? AND detail=?",
@@ -330,8 +390,13 @@ DEFAULTS = {
     "movetime": "1.0",
     "threads": "",
     "auto_analyze": "1",
+    "human_level": "auto",  # the drill's solutions: a Maia level (1100..1900), or auto = your rating + 200
     "sync_months": "3",
     "coach_auto": "0",  # opt-in: an automatic review spends the player's API credit or Claude plan usage
+    "drill_retention": "0.9",   # the chance you still know a card when it comes back (srs.py)
+    "drill_daily_limit": "30",  # most drill cards on one day; 0 = no limit
+    "week_goal": "",            # minutes per week; empty = what the weekly plan adds up to
+    "backup_keep": "14",        # daily backups kept (backup.py)
 }
 
 
@@ -366,3 +431,42 @@ def usernames(con: sqlite3.Connection | None = None) -> list[str]:
 
 def today() -> str:
     return dt.date.today().isoformat()
+
+
+def take_rows(con: sqlite3.Connection, table: str, where: str, params) -> list[dict]:
+    """Copies of rows, so a deletion can be undone with put_rows."""
+    return [dict(r) for r in con.execute(f"SELECT * FROM {table} WHERE {where}", tuple(params))]
+
+
+def put_rows(con: sqlite3.Connection, table: str, rows: list[dict]) -> None:
+    for r in rows:
+        cols = list(r)
+        con.execute(f"INSERT OR REPLACE INTO {table}({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
+                    [r[c] for c in cols])
+    con.commit()
+
+
+GAME_TABLES = ["games", "moves", "drill", "drill_human"]  # a game and what hangs off it, in insert order
+
+
+def delete_games(con: sqlite3.Connection, ids: list[int]) -> dict[str, list[dict]]:
+    """Delete games with their analysis and drill cards; returns what was deleted, for restore_games."""
+    marks = ",".join("?" * len(ids))
+    saved = {t: take_rows(con, t, f"{'id' if t == 'games' else 'game_id'} IN ({marks})", ids) for t in GAME_TABLES}
+    con.execute(f"DELETE FROM games WHERE id IN ({marks})", ids)
+    con.commit()
+    return saved
+
+
+def restore_games(con: sqlite3.Connection, saved: dict[str, list[dict]]) -> None:
+    for t in GAME_TABLES:
+        put_rows(con, t, saved.get(t, []))
+
+
+def new_uid() -> str:
+    """A UUID version 7: unique on every device, and sorts by creation time (RFC 9562)."""
+    ms = int(time.time() * 1000) & ((1 << 48) - 1)
+    rand = int.from_bytes(os.urandom(10), "big")
+    rand_a, rand_b = (rand >> 68) & 0xFFF, rand & ((1 << 62) - 1)
+    value = (ms << 80) | (0x7 << 76) | (rand_a << 64) | (0b10 << 62) | rand_b
+    return str(uuid.UUID(int=value))

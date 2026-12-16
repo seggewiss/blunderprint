@@ -22,7 +22,7 @@ import time
 from collections import Counter, defaultdict
 from collections.abc import Callable
 
-from . import db, plan, stats
+from . import db, human, plan, stats
 
 MODEL = "claude-opus-5-5"
 BETAS = ["server-side-fallback-2026-07-01"]  # retry on a fallback model if a request is declined
@@ -34,7 +34,7 @@ MAX_TOKENS = 64000
 ABOUT_DEFAULT = """Age: (write it here)
 Goal: (for example: 1800 over the board in two years)
 My chess so far: (how long you've played, courses or coaching you had)
-I own: (books, workbooks, software, subscriptions, a real board, an electronic board)
+I have: (software, subscriptions, a real board, an electronic board; books and courses go in Plan > Books and courses)
 Club: (member, nearby, or none)
 Time I can train per day: (write it here)"""
 
@@ -45,25 +45,36 @@ How you coach:
 - Chess facts come from Stockfish. Use its best moves and lines; don't calculate long variations yourself and don't invent moves or positions that aren't in the data.
 - Think like a good club trainer: find the one or two habits that cost the most points and fix those first. Below about 1600, most points are lost to blunders, not to openings.
 - Compare the plan with the log. If the plan isn't being followed, fit the plan to the player's real week instead of adding more.
-- Build on what they already have (the books, workbooks, software and subscriptions they list, and the app itself: its Puzzles tab, which plays Lichess puzzles by theme and repeats missed ones in the drill, its Play tab, which plays real Lichess games with the clock a plan task names, e.g. "One slow game (30+30)", and imports them for analysis, and its Endgames tab, which plays K+Q vs K, K+R vs K, K+P vs K, Lucena and Philidor against the Lichess tablebase and ticks the matching milestones after 3 clean successes in a row; Puzzles, Play and Endgames also work on a DGT Pegasus electronic board if they have one). Recommend buying something only when the data shows a need their resources don't cover, and say what would make it worth buying later.
+- Build on what they already have (the books, workbooks and courses on their resource list, with how far they are in each; the software and subscriptions they mention; and the app itself: its Puzzles tab, which plays Lichess puzzles by theme and repeats missed ones in the drill, its Play tab, which plays real Lichess games with the clock a plan task names, e.g. "One slow game (30+30)", and imports them for analysis, and its Endgames tab, which plays K+Q vs K, K+R vs K, K+P vs K, Lucena and Philidor against the Lichess tablebase and ticks the matching milestones after 3 clean successes in a row; Puzzles, Play and Endgames also work on a DGT Pegasus electronic board if they have one). Recommend buying something only when the data shows a need their resources don't cover, and say what would make it worth buying later. Never plan with a resource they marked "not for now", and if the plan still uses one, replace it with one they want to use. When a plan task uses one of their resources, name it in the task and say in its detail which part to work on next (level, chapter, pages), starting from where they are.
 - An over-the-board rating only comes from rated club and tournament games, so if their goal is an over-the-board rating, the club, team matches and tournaments belong in the plan. Be honest about what this app can't see: their thinking at the board, nerves, and games they don't import. Say when a human trainer would add something.
 - Be plain and specific: what to do, for how long, and how they'll know it worked. No flattery.
 - Reply in the language the player writes in (English by default). Book and course titles stay in their original language."""
 
-CHAT_STYLE = """This is a conversation in the app's Coach tab. Answer the player's questions using the snapshot below. Keep answers short (a few short paragraphs or a list) unless they ask for detail. Markdown is fine."""
+CHAT_STYLE = """This is a conversation in the app's Coach tab. Answer the player's questions using the snapshot below. Keep answers short (a few short paragraphs or a list) unless they ask for detail. Markdown is fine.
+
+You can change the weekly plan. When the player asks for a change, or when your answer recommends one, end your answer with the changes in this exact form, and nothing after it:
+
+```plan-changes
+[{{"action": "change", "task_id": 12, "weekday": -1, "area": "", "minutes": 0, "title": "", "detail": "Workbook level 2, chapter 5: ...", "reason": "..."}}]
+```
+
+Each change has the fields of a plan change: action is "add", "change" or "remove"; task_id is the id from the weekly plan table (0 for add); weekday is 0 = Monday ... 6 = Sunday (-1 = keep); area is one of: {areas} ("" = keep); minutes per session (0 = keep); title and detail ("" = keep); reason, with the number from the data that supports it. At most six changes per answer. The app shows each change with an Apply button and changes the plan only when the player presses it, so say what you propose, never that you already changed it. If the player's message includes the current weekly plan, use its ids: it's newer than the snapshot."""
+
+CHANGES_FENCE = "```plan-changes"
 
 REVIEW_REQUEST = """Write this week's review of my training.
 
 - plan_changes: only changes the data supports, at most four. Keep the weekly total realistic compared with what the log shows I actually do. Use task ids from the weekly plan table; areas must be one of: {areas}.
 - recommended_phase: usually the current phase; move on only when its milestones and numbers say so.
-- resources: "buy now" only for a clear gap, "later" with the condition that triggers it, "already owned" for things I own and should use more. An empty list is fine.
+- resources: "buy now" only for a clear gap, "later" with the condition that triggers it, "already owned" for things on my resource list (or that I mention) and should use more. An empty list is fine.
+- Where a plan task fits one of my resources, use it, and say which part to do next given where I am.
 - puzzle_theme and Puzzles tasks: the app starts Lichess puzzle sessions from them. Write Lichess theme names in quotes exactly as Lichess names them, e.g. 'Hanging piece', 'Fork', 'Mate in 2'. In a Puzzles task's detail, a number like "10 puzzles" sets the session length; without theme names in quotes the session uses puzzle_theme.
 - next_review_days: when another review becomes useful."""
 
 SUGGESTIONS = [
     "What should I focus on this week?",
     "Why do I keep losing games?",
-    "Is it worth buying a course or book now?",
+    "Fit my plan to my books and courses",
     "Am I ready to join the club and play rated games?",
 ]
 
@@ -121,6 +132,11 @@ def snapshot(con: sqlite3.Connection) -> str:
     _section(out, "About the player (their own words)")
     out.append(db.get("coach_about", con).strip() or "(nothing written)")
 
+    from . import resources
+    _section(out, "Books, workbooks and courses the player has (their resource list)")
+    owned = resources.all_rows(con)
+    out += [f"- {resources.describe(r)}" for r in owned] or ["(none listed)"]
+
     phase_no = int(db.get("phase", con) or 1)
     name, desc = plan.PHASES.get(phase_no, plan.PHASES[1])
     _section(out, f"Training phase {phase_no} of 3: {name}")
@@ -159,6 +175,8 @@ def _plan_and_log(con, out: list[str], today: dt.date) -> None:
     _section(out, "Weekly plan")
     if first_log:
         out.append(f"'Done' counts how often each task was ticked off since {since.isoformat()}.")
+    out.append("'as task N' only saves repeating the same text: every task is a separate row, and a plan change to one "
+               "task changes only that task (to change the same text everywhere, change each task).")
     out.append("id | day | area | minutes | task | what exactly" + (" | done" if first_log else ""))
     first_with: dict[str, int] = {}
     for t in tasks:
@@ -307,6 +325,12 @@ def _drill(con, out: list[str]) -> None:
         return
     rate = f"{round(100 * r['s'] / r['a'])}%" if r["a"] else "–"
     out.append(f"{r['n']} cards, {r['due']} due today, {r['a']} attempts, {rate} solved.")
+    level = human.level_for(con)
+    if level is not None:
+        aside = human.set_aside_count(con)
+        out.append(f"Each card's solution is the best move a player of about {level} would find (Maia's human moves, "
+                   f"scored by Stockfish), not Stockfish's first choice. {aside} card(s) are set aside because only "
+                   "an engine finds the fix there.")
 
 
 def _puzzles(con, out: list[str]) -> None:
@@ -744,7 +768,7 @@ def _stream(system: list[dict], messages: list[dict], effort: str, on_thinking: 
 def system_blocks(snap: str, chat: bool) -> list[dict]:
     blocks = [{"type": "text", "text": INSTRUCTIONS}]
     if chat:
-        blocks.append({"type": "text", "text": CHAT_STYLE})
+        blocks.append({"type": "text", "text": CHAT_STYLE.format(areas=", ".join(plan.AREAS))})
     blocks.append({"type": "text", "text": snap})
     return blocks
 
@@ -876,6 +900,64 @@ def save_chat(con: sqlite3.Connection, chat_id: int, messages: list[dict], add_c
     con.execute("UPDATE coach_chats SET messages=?, cost=COALESCE(cost, 0)+? WHERE id=?",
                 (json.dumps(messages), add_cost, chat_id))
     con.commit()
+
+
+# ---------------------------------------------------------------------------------------------- plan changes in chat
+
+def shown_text(text: str) -> str:
+    """A chat answer without its plan-changes block (which the tab shows as Apply links)."""
+    return text.split(CHANGES_FENCE, 1)[0].rstrip()
+
+
+def _int(v, default: int) -> int:
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return default
+
+
+def plan_changes_in(text: str) -> list[dict]:
+    """The plan changes a chat answer proposes, with every field present; [] if there are none or they don't parse."""
+    if CHANGES_FENCE not in text:
+        return []
+    block = text.split(CHANGES_FENCE, 1)[1].split("```", 1)[0]
+    try:
+        items = json.loads(block)
+    except ValueError:
+        return []
+    if isinstance(items, dict):
+        items = [items]
+    changes = []
+    for it in items if isinstance(items, list) else []:
+        if not isinstance(it, dict) or it.get("action") not in ("add", "change", "remove"):
+            continue
+        changes.append({
+            "action": it["action"], "task_id": _int(it.get("task_id"), 0), "weekday": _int(it.get("weekday"), -1),
+            "area": str(it.get("area") or ""), "minutes": _int(it.get("minutes"), 0),
+            "title": str(it.get("title") or ""), "detail": str(it.get("detail") or ""),
+            "reason": str(it.get("reason") or "")})
+    return changes[:6]
+
+
+def current_plan(con: sqlite3.Connection) -> str:
+    lines = ["Current weekly plan (id | day | area | minutes | task | what exactly):"]
+    for t in con.execute("SELECT * FROM plan_tasks ORDER BY weekday, sort, id"):
+        detail = " ".join((t["detail"] or "").split())
+        lines.append(f"{t['id']} | {plan.WEEKDAYS[t['weekday']][:3]} | {t['area']} | {t['minutes']} | {t['title']} | "
+                     f"{detail}")
+    return "\n".join(lines)
+
+
+def with_current_plan(con: sqlite3.Connection, messages: list[dict]) -> list[dict]:
+    """The conversation as sent to Claude: only role and content, and from the second question on, the plan as it
+    is now (the snapshot is from the start of the conversation and the player may have applied changes since)."""
+    history = [{"role": m["role"], "content": m["content"]} for m in messages]
+    if len(history) > 1 and isinstance(history[-1]["content"], str):
+        applied = [m["plan_changes"][i].get("summary", "") for m in messages if m.get("plan_changes")
+                   for i in m.get("applied", [])]
+        note = ("\n\nPlan changes I applied in this conversation: " + "; ".join(applied)) if applied else ""
+        history[-1]["content"] += f"{note}\n\n<app-data>\n{current_plan(con)}\n</app-data>"
+    return history
 
 
 # ---------------------------------------------------------------------------------------------- plan changes

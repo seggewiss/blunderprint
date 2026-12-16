@@ -46,6 +46,7 @@ def _esc(text) -> str:
 class PuzzlesTab(QWidget):
     dataChanged = Signal()
     openSettings = Signal()
+    sessionClosed = Signal(object)  # the puzzles.Session that just ended
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -474,6 +475,7 @@ class PuzzlesTab(QWidget):
         self._fetch_gen += 1
         self._fetching = False
         self.queue.clear()
+        self.sessionClosed.emit(s)
         if quiet:
             return
         self.current = None

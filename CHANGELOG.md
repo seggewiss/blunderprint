@@ -6,6 +6,69 @@ All notable changes to Blunderprint are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A side rail with five places: Today, Train (Drill, Puzzles, Endgames, Play), Games, Progress and Plan. The
+  coach opens beside any screen (Ctrl J) instead of replacing it. Ctrl 1–5 go to the places.
+- Ctrl K finds anything: games by opponent, opening or date, the drill cards of one mistake type, settings and
+  actions. **?** shows every keyboard shortcut. Ctrl . hides the menu (focus mode).
+- Undo: deleting games, ticking off a task, logging training, taking out a drill card and changing its category
+  show *Undo* for ten seconds, and Ctrl Z takes the last of these back. Deleting games no longer asks first.
+- Today: *Start training* runs your due drill cards, then five puzzles on this week's theme. *Continue* reopens
+  the game you left at the move you were on. A week goal with the days you trained, rest days and two freezes
+  for missed weeks. *Practise* drills just the cards of this week's focus.
+- Drill: up to three hints (H): what the game move allowed, the piece, the square. After an answer, the moves
+  players at your level play in the position. *Not a human move*, *Wrong category* and *Suspend card* fix a
+  card on the spot. Z takes back your last answer.
+- Automatic daily backups (the newest 14 are kept), *Back up now* and *Restore* in Settings.
+- Export your games as PGN with your notes and marked mistakes, your statistics as CSV, and your weekly plan as
+  a calendar file.
+- *Books and courses* in the Plan tab: list the books, workbooks, courses and software you own, with their
+  status and where you are. The AI coach reads the list and builds plan tasks on it.
+- The coach chat can change your weekly plan: ask for a change and the answer lists the proposed changes
+  with *Apply* links. Nothing changes until you press one. Follow-up questions include the plan as it is now.
+- Drill: *Ask the coach why* opens a coach chat about your move against Stockfish's.
+
+### Changed
+
+- Drill cards come back on an adaptive schedule (FSRS) instead of after a fixed 1, 3, 7, 14, 30 and 60 days.
+  Answers are graded for you (right first try *Good*, after a hint *Hard*, wrong or shown *Again*); *Too easy*
+  and *Felt hard* change the grade. Settings > Training sets the recall target (90 %), a daily limit (30 cards,
+  a backlog spreads over the next days) and the week goal. Your cards keep their due dates.
+- Today shows less text: each task's length ("25 min") stands apart from its *Start timer* button, and a
+  running timer reads "12:40 left" with Pause and Resume.
+- The Plan has three tabs: Week, Milestones and Books and courses. The week reads as a list by day, with each
+  task's length and the first sentence of what to do; choose a task to change it in a panel beside the list
+  instead of in table cells. Day tiles show the minutes per day. Deleting a task and *Reset to the recommended
+  plan* show *Undo* instead of asking first. Ctrl N adds a task.
+- Milestones show one phase at a time with a progress bar; *Make this my phase* replaces the phase menu.
+- The coach's weekly review moved to Progress > Coach review.
+- Drill cards from your games no longer ask for engine moves. A card's solution is the best move a player
+  about 200 points stronger than you would find. [Maia](https://maiachess.com), a network trained on human
+  games, says which moves those players look at, and Stockfish picks the best of them and of the checks and
+  captures. Your answer is judged against that move, not Stockfish's first choice. Cards where only an engine
+  finds a clear improvement are set aside. *Settings > Drill solutions* picks another level (1100–1900). The
+  Windows release bundles Leela Chess Zero (lc0) and the Maia networks for this; from source, run
+  `python tools/fetch_maia.py`.
+- Drill cards from your games accept any good move, not just Stockfish's: a move counts unless it is a mistake
+  (10+ % winning chances lost), misses a mate or a material-winning tactic, or repeats the game move.
+- Drill answers say why in chess terms, not in winning chances. They cover:
+  - what your move attacks, takes, protects or leaves without a defender;
+  - forks, pins and mate threats;
+  - what the opponent answers and what it does;
+  - what the line wins or loses.
+
+  Every answer also says how things stood before your move, with the material count. It then says what your
+  move and the game move did to that, so a correct move in a lost position reads as "the best there is".
+  A miss gives a hint that doesn't give the solution away. *Show solution* explains both the solution and
+  the game move. *Ask the coach why* is offered after every answer, misses included.
+
+### Fixed
+
+- Mate distances were shown halved ("mate in 2" for a mate in 4).
+- Electronic board: a half-finished setup could be read as your answer. Moves now count only after the
+  board fully matches the position on screen.
+
 ## [1.0.0] - 2026-12-13
 
 First public release. Blunderprint grew out of a private app called Chess Trainer (versions 1.0 to 1.6);

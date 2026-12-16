@@ -44,3 +44,13 @@ def test_stockfish_pins_are_sha256():
     fetch = load_tool("fetch_stockfish")
     assert fetch.this_platform() in fetch.SHA256
     assert all(re.fullmatch(r"[0-9a-f]{64}", digest) for digest in fetch.SHA256.values())
+
+
+def test_maia_pins_cover_every_level_the_app_knows():
+    from blunderprint import human
+
+    fetch = load_tool("fetch_maia")
+    assert set(fetch.MAIA_SHA256) == set(human.LEVELS)
+    pins = [fetch.LC0_SHA256, *fetch.MAIA_SHA256.values()]
+    assert all(re.fullmatch(r"[0-9a-f]{64}", digest) for digest in pins)
+    assert re.fullmatch(r"[0-9a-f]{40}", fetch.MAIA_COMMIT)

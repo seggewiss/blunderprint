@@ -553,3 +553,8 @@ def card(title: str | None = None, subtitle: str | None = None) -> tuple[QFrame,
         s.setWordWrap(True)
         lay.addWidget(s)
     return frame, lay
+
+
+def card_head(frame: QFrame) -> QHBoxLayout:
+    """The title row of a card made with a title: room for a number or a button beside it."""
+    return frame.head  # type: ignore[attr-defined]

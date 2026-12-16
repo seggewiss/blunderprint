@@ -3,6 +3,7 @@
 Run with a python.org CPython (not the Microsoft Store one) whose environment has the app's dependencies:
     pip install -e ".[all]"
     python tools/fetch_stockfish.py
+    python tools/fetch_maia.py
     python tools/make_portable.py [out_dir] [--zip]
 
 Why not PyInstaller: its unsigned bootloader .exe gets blocked by Microsoft Defender SmartScreen and Smart App
@@ -151,12 +152,16 @@ def copy_app(dst: Path) -> None:
     engines = ROOT / "engines"
     if not (engines / "stockfish.exe").is_file():
         raise SystemExit("engines/stockfish.exe is missing: run python tools/fetch_stockfish.py first")
+    if not (engines / "lc0" / "lc0.exe").is_file() or not list((engines / "maia").glob("maia-*.pb.gz")):
+        raise SystemExit("lc0 or the Maia networks are missing: run python tools/fetch_maia.py first")
     (dst / "main.py").write_text(LAUNCHER, encoding="utf-8")
     shutil.copytree(ROOT / "src" / "blunderprint", dst / "blunderprint", ignore=ignore_cache)
     (dst / "engines").mkdir()
     for name in ("stockfish.exe", "Stockfish-LICENSE.txt", "VERSION"):
         if (engines / name).is_file():
             shutil.copy2(engines / name, dst / "engines" / name)
+    for folder in ("lc0", "maia"):  # exactly what fetch_maia.py put there
+        shutil.copytree(engines / folder, dst / "engines" / folder)
     for name in ("README.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "CHANGELOG.md"):
         shutil.copy2(ROOT / name, dst / name)
     precompile(dst / "blunderprint")

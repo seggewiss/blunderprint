@@ -82,3 +82,63 @@ def test_engine_analysis_finds_the_blunder_that_allowed_mate(con: sqlite3.Connec
         (r["san"], r["judgement"], r["category"]) for r in result.rows if r["color"] == "white"]
     cards = con.execute("SELECT COUNT(*) FROM drill WHERE game_id=?", (new[0],)).fetchone()[0]
     assert cards >= 1
+
+
+@pytest.fixture
+def engine(engine_path: str):
+    e = analysis.open_engine(engine_path, threads=1)
+    yield e
+    e.quit()
+
+
+LIMIT = chess.engine.Limit(depth=12)
+
+
+def attempt(engine, fen: str, san: str, game_san: str | None = None) -> analysis.Attempt:
+    board = chess.Board(fen)
+    game = board.parse_san(game_san).uci() if game_san else None
+    return analysis.check_attempt(engine, fen, board.parse_san(san), game, LIMIT)
+
+
+@pytest.mark.engine
+def test_drill_accepts_a_good_move_that_isnt_the_engines(engine):
+    a = attempt(engine, chess.STARTING_FEN, "Nc3")
+    assert a.ok and a.verdict in ("best", "good"), (a.verdict, a.drop)
+
+
+@pytest.mark.engine
+def test_drill_good_move_explains_the_engines_choice(engine):
+    # Ruy Lopez: 3.Bc4 is a fine move, not Stockfish's first choice.
+    a = attempt(engine, "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3", "Bc4")
+    assert a.ok
+    if a.verdict == "good":
+        assert a.best_san and a.best_san in a.why and "Bc4" in a.why
+
+
+@pytest.mark.engine
+def test_drill_refuses_the_game_move(engine):
+    a = attempt(engine, chess.STARTING_FEN, "Nc3", game_san="Nc3")
+    assert not a.ok and a.verdict == "game move"
+
+
+@pytest.mark.engine
+def test_drill_refuses_a_missed_mate_even_when_still_winning(engine):
+    fen = "6k1/5ppp/8/8/8/8/1Q6/R5K1 w - - 0 1"  # a queen and a rook up, mate in one
+    a = attempt(engine, fen, "Kf2")
+    assert not a.ok and a.verdict == "missed mate"
+    assert attempt(engine, fen, "Ra8#").ok
+
+
+@pytest.mark.engine
+def test_drill_refuses_leaving_a_free_queen(engine):
+    a = attempt(engine, "4k3/8/8/3q4/8/8/8/3RK3 w - - 0 1", "Ke2")
+    assert not a.ok and a.verdict in ("mistake", "missed tactic")
+
+
+@pytest.mark.engine
+def test_drill_miss_says_why_in_chess_terms(engine):
+    # Black's queen on e4: 8.f3? takes away the bishop's only defender
+    a = attempt(engine, "rnb3nr/pppp1kpp/8/b7/3Pq3/2P1B3/PP3PPP/RN1QKB1R w KQ - 0 8", "f3")
+    assert not a.ok
+    assert "leaves your bishop on e3 without a defender" in a.why and "Qxe3+" in a.why
+    assert a.hint.startswith("There's a move here that wins")
