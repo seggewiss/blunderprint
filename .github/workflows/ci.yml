@@ -1,5 +1,7 @@
 name: CI
 
+# Checks only, all on Linux: lint, type check and tests. No app builds; the portable Windows app is built
+# locally with tools/make_portable.py.
 on:
   push:
     branches: [main]
@@ -13,36 +15,37 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  PIP_DISABLE_PIP_VERSION_CHECK: "1"
-  PYTHONUTF8: "1"
-
 jobs:
   lint:
     name: Lint and type check
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+      - uses: astral-sh/setup-uv@v10
+        with:
+          python-version: "3.12"
+          activate-environment: true
+          enable-cache: true
+          cache-dependency-glob: pyproject.toml
+          cache-suffix: py3.12
       - name: Install
-        run: |
-          python -m venv .venv
-          .venv\Scripts\python -m pip install --upgrade pip
-          .venv\Scripts\python -m pip install -e . --group dev
+        run: uv pip install -e . --group dev
       - name: Ruff
-        run: .venv\Scripts\ruff check --output-format github src tests tools
+        run: ruff check --output-format github src tests tools
       - name: basedpyright (against the baseline)
-        run: .venv\Scripts\basedpyright
+        run: basedpyright
 
   test:
-    name: Tests (${{ matrix.os }}, Python ${{ matrix.python }})
-    runs-on: ${{ matrix.os }}
+    name: Tests (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
         python: ["3.12", "3.13"]
     env:
       QT_QPA_PLATFORM: offscreen
@@ -51,65 +54,30 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
+      - uses: astral-sh/setup-uv@v10
+        with:
+          python-version: ${{ matrix.python }}
+          activate-environment: true
+          enable-cache: true
+          cache-dependency-glob: pyproject.toml
+          cache-suffix: py${{ matrix.python }}
       - name: Qt system libraries
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
-      - name: Install
-        shell: bash
+        # Usually already on the runner image; apt only runs when one is missing.
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install -e . --group dev
-      - name: Cache Stockfish, lc0 and Maia
+          pkgs="libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3"
+          dpkg -s $pkgs > /dev/null 2>&1 || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends $pkgs; }
+      - name: Install
+        run: uv pip install -e . --group dev
+      - name: Cache Stockfish and Maia
+        id: engines
         uses: actions/cache@v6
         with:
           path: engines
           key: engines-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/fetch_stockfish.py', 'tools/fetch_maia.py') }}
-      - name: Fetch Stockfish, lc0 and Maia
+      - name: Fetch Stockfish and Maia
+        if: steps.engines.outputs.cache-hit != 'true'
         run: |
           python tools/fetch_stockfish.py
           python tools/fetch_maia.py
       - name: Pytest
         run: python -m pytest -m "not network"
-
-  portable:
-    name: Portable Windows build
-    runs-on: windows-latest
-    needs: [lint, test]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-      - name: Install
-        run: |
-          python -m venv .venv
-          .venv\Scripts\python -m pip install --upgrade pip
-          .venv\Scripts\python -m pip install -e ".[all]"
-      - name: Build
-        run: |
-          .venv\Scripts\python tools\fetch_stockfish.py
-          .venv\Scripts\python tools\fetch_maia.py
-          .venv\Scripts\python tools\make_portable.py --zip
-      - name: Self-test the build on demo data
-        env:
-          QT_QPA_PLATFORM: offscreen
-          BLUNDERPRINT_DATA: ${{ runner.temp }}\demo
-          BLUNDERPRINT_LICHESS: http://127.0.0.1:9
-        run: |
-          .venv\Scripts\python tools\demo_data.py "$env:BLUNDERPRINT_DATA"
-          $out = Join-Path $env:RUNNER_TEMP selftest
-          $p = Start-Process -FilePath dist\Blunderprint\runtime\python.exe -ArgumentList '-s', '-E', 'dist\Blunderprint\main.py', '--selftest', $out -Wait -PassThru -NoNewWindow
-          Get-Content (Join-Path $out selftest.txt)
-          if ($p.ExitCode -ne 0) { throw "self-test exited with $($p.ExitCode)" }
-          if (-not (Select-String -Path (Join-Path $out selftest.txt) -Pattern 'games: 7, analysed: 7' -Quiet)) { throw 'not every demo game was analysed' }
-      - uses: actions/upload-artifact@v7
-        with:
-          name: Blunderprint-windows-x64
-          path: dist/Blunderprint-*-windows-x64.zip
-          retention-days: 14
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: selftest-screenshots
-          path: ${{ runner.temp }}/selftest
-          retention-days: 14

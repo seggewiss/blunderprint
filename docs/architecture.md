@@ -108,5 +108,6 @@ Every request sends `pgnio.USER_AGENT`. `BLUNDERPRINT_LICHESS` points the Liches
 ## Diagnostics
 
 `blunderprint --selftest <folder>` analyses pending games, screenshots every screen, the coach panel and a game, writes
-`selftest.txt` and quits. CI runs it against the portable build with `tools/demo_data.py`'s sample games.
+`selftest.txt` and quits. Run it against a fresh portable build with `tools/demo_data.py`'s sample games; CI only
+runs the checks on Linux and builds nothing.
 Add `--coachtest` to also run a review and a chat; point `ANTHROPIC_BASE_URL` at a test server to avoid costs.
