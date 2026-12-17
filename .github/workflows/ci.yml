@@ -61,11 +61,26 @@ jobs:
           enable-cache: true
           cache-dependency-glob: pyproject.toml
           cache-suffix: py${{ matrix.python }}
+      - name: Runner image
+        id: image
+        run: echo "id=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+      - name: Cache Qt system libraries
+        uses: actions/cache@v6
+        with:
+          path: ~/qt-debs
+          key: qt-debs-${{ runner.arch }}-${{ steps.image.outputs.id }}
       - name: Qt system libraries
-        # Usually already on the runner image; apt only runs when one is missing.
+        # The .deb files of the ones the image lacks are cached per image version, so apt runs about once a week.
         run: |
           pkgs="libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3"
-          dpkg -s $pkgs > /dev/null 2>&1 || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends $pkgs; }
+          dpkg -s $pkgs > /dev/null 2>&1 && exit 0
+          if ! ls ~/qt-debs/*.deb > /dev/null 2>&1; then
+            sudo apt-get update -q
+            sudo apt-get install -y -q --no-install-recommends --download-only $pkgs
+            mkdir -p ~/qt-debs && cp /var/cache/apt/archives/*.deb ~/qt-debs/
+          fi
+          ls ~/qt-debs
+          sudo dpkg -i ~/qt-debs/*.deb
       - name: Install
         run: uv pip install -e . --group dev
       - name: Cache Stockfish and Maia
