@@ -1,10 +1,6 @@
 <h1 align="center">Blunderprint</h1>
 
 <p align="center">
-  <b>Find the chess mistakes you keep making, across all your games, and train them away.</b>
-</p>
-
-<p align="center">
   <a href="https://github.com/seggewiss/blunderprint/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/seggewiss/blunderprint/actions/workflows/ci.yml/badge.svg"></a>
   <a href="https://github.com/seggewiss/blunderprint/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/seggewiss/blunderprint"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue"></a>
@@ -13,13 +9,21 @@
 
 <p align="center"><img src="docs/images/today.png" alt="Today: Start training, the day's plan with a timer per task, this week's minutes and focus" width="820"></p>
 
-Blunderprint is a desktop app for adult improvers. It imports your games from chess.com, Lichess and
+Blunderprint is the desktop app I use for my own chess training. It imports games from chess.com, Lichess and
 over-the-board PGNs, analyses every move with Stockfish, and sorts each mistake into a category: a hung piece,
-an allowed tactic, a missed mate, time trouble and so on. Then it works out which kind of mistake costs you the
-most and trains exactly that: Lichess puzzles on the matching theme, a spaced-repetition drill built from your
-own blunders, and a weekly plan that adapts.
+an allowed tactic, a missed mate, time trouble and so on. Training then focuses on the most costly category:
+Lichess puzzles on that theme, spaced-repetition cards built from your own mistakes, and a weekly plan.
 
-Everything runs on your computer. Your games and statistics stay in one local SQLite file.
+Everything runs locally. Games and statistics stay in one SQLite file.
+
+## A personal project
+
+I built Blunderprint for myself. The code is public in case it's useful to someone, but it isn't a product and
+comes without support:
+
+- I don't take feature requests, and I only work on what I want to.
+- Issues and pull requests may be closed without a reply.
+- If you want it to work differently, fork it. The MIT license allows that.
 
 ## Features
 
@@ -113,12 +117,12 @@ Stockfish evaluates every position. A move's cost is the drop in your winning ch
 
 ## Drill solutions: human moves, not engine moves
 
-Stockfish's first choice is often a move no club player would ever look at. So a drill card's solution is the
-best move a **human** would find instead. [Maia](https://maiachess.com), a neural network trained on millions of
-Lichess games at fixed ratings, says which moves players of your rating plus 200 actually play (at least 5% of
-them). Stockfish then picks the best of those, plus any check or capture, which you should always look at. Any
-move about as good counts. When only an engine finds a clear improvement on your game move, the card is set
-aside. **Settings > Drill solutions** picks another level, from 1100 to 1900.
+A drill card's solution is the best move a **human** would find, not Stockfish's first choice.
+[Maia](https://maiachess.com), a neural network trained on millions of Lichess games at fixed ratings, says which
+moves players of your rating plus 200 actually play (at least 5% of them). Stockfish then picks the best of those,
+plus any check or capture, which you should always look at. Any move about as good counts. When only an engine
+finds a clear improvement on your game move, the card is set aside. **Settings > Drill solutions** picks another
+level, from 1100 to 1900.
 
 Every answer says **why** in chess terms, read off the board:
 - what your move takes, attacks, protects or leaves without a defender;
@@ -182,7 +186,7 @@ in **Settings > Electronic board**, and the board's LEDs light the squares where
 - The Bluetooth protocol is not officially documented. Blunderprint follows the community's reverse-engineered
   description at [dgtcentaurmods.github.io](https://dgtcentaurmods.github.io/pegasus-protocol). It isn't affiliated
   with or endorsed by DGT.
-- Tested on Windows 11 with Pegasus firmware 1.1. Reports from other setups are welcome; please open an issue.
+- Tested only on Windows 11 with Pegasus firmware 1.1.
 
 ## Your data
 

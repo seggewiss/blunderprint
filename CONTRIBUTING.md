@@ -1,7 +1,8 @@
-# Contributing to Blunderprint
+# Development notes
 
-Thanks for helping. Bug reports, ideas and pull requests are all welcome. For anything bigger than a small fix,
-please open an issue first so we can agree on the approach before you spend time on it.
+Blunderprint is a personal project (see the [README](README.md#a-personal-project)): I don't take feature
+requests, and issues and pull requests may be closed without a reply. This file holds the setup, checks and
+conventions I work with.
 
 ## Setup
 
@@ -61,6 +62,5 @@ section as notes.
 
 ## Electronic boards
 
-Pegasus support is experimental and tested on one board. If you own a Pegasus (or another DGT board) and
-something doesn't work, an issue with your firmware version and what you did helps a lot. `eboard.py` has the
-protocol and the move tracker as pure logic, so most fixes can come with a unit test in `tests/test_eboard.py`.
+Pegasus support is experimental and tested on one board. `eboard.py` has the protocol and the move tracker as
+pure logic, so most fixes can come with a unit test in `tests/test_eboard.py`.
