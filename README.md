@@ -33,7 +33,7 @@ Five places in the side rail, the coach beside any of them:
 |---|---|
 | **Today** | One button, **Start training**: your due drill cards, then five puzzles on this week's theme (about ten minutes). Below it: the game you left off (*Continue*), the day's plan with a timer per task, your week goal with the days you trained, and *This week's focus*: your most frequent mistake type over the last 20 analysed games, with one button to practise just those cards. |
 | **Train** | **Drill**: each of your mistakes and each missed puzzle becomes a card on an adaptive schedule (see below). The solution is the best move a player a bit stronger than you would find, not an engine move. **Puzzles**: Lichess puzzles by theme and difficulty; rated results count on your Lichess account. **Endgames**: K+Q vs K, K+R vs K, K+P vs K, Lucena and Philidor against perfect defence from the Lichess tablebase. **Play**: real Lichess games with clocks; finished games are imported and analysed. |
-| **Games** | Every game with accuracy and ?!/?/?? counts. Open one for the board, evaluation graph, engine arrows, *My mistakes* (correct a category if the app got it wrong) and *My notes* (hide the engine and write your own analysis first). |
+| **Games** | Every game with accuracy and ?!/?/?? counts. Open one for the board, evaluation graph, engine arrows, *My mistakes* (correct a category if the app got it wrong) and *My notes* (hide the engine and write your own analysis first). *Copy PGN* and *Export PGN…* take one game, the selected ones or the ones shown to Lichess, ChessBase or any chess program. |
 | **Progress** | Rating, accuracy and blunders over time, mistake types, the game phase where they happen, which pieces you hang, results per opening, training minutes per area, and the coach's weekly review. |
 | **Plan** | Three tabs. *Week*: your schedule by day; choose a task to change its day, length and what to do. *Milestones*: three phases from beginner to 2000 over the board. *Books and courses*: what you own and how far you are, which the coach builds the plan on. |
 | **Coach** (Ctrl J) | An optional AI coach (Claude, by Anthropic) in a panel beside the screen you're on. It reads your statistics and writes a weekly review with concrete plan changes, or answers questions about your games and changes your plan when you ask. You apply every change yourself with one click. |
@@ -49,6 +49,7 @@ Puzzles, Play, Drill and Endgames also work on a **DGT Pegasus** electronic boar
   seconds; **Ctrl Z** takes the last of these back.
 - In the drill: **Space** next card, **H** hint, **F** flip the board, **G** open the game, **Z** take back your
   answer, **Esc** leave a training session.
+- In a game: **Ctrl Shift C** copies it as PGN, **Ctrl S** opens *Export PGN…*.
 
 <p align="center">
   <img src="docs/images/game.png" alt="A game opened at a mistake: the move played, the better move and why, the evaluation graph" width="49%">
@@ -196,8 +197,13 @@ Everything is stored in one SQLite file: `%LOCALAPPDATA%\Blunderprint\trainer.db
 
 Once a day the app copies that file into the `backups` folder next to it and keeps the newest 14 copies.
 **Settings > Your data** makes a backup on demand, restores one (after saving how things are now), and exports
-your games as PGN (with your notes and marked mistakes), your statistics as CSV, and your weekly plan as a
-calendar file for Google Calendar, Outlook or Apple Calendar.
+your games as PGN, your statistics as CSV, and your weekly plan as a calendar file for Google Calendar, Outlook or
+Apple Calendar.
+
+A PGN export (from Settings, the Games list or an open game) lets you choose what goes in besides the moves: your
+notes, your mistakes marked ?!, ?, ?? with the category and the better move, Stockfish's better line as a
+variation, an `[%eval]` after every move, and the clock times. A preview shows the first game exactly as written.
+With every box off you get a clean PGN, as the game was played.
 
 The Anthropic API key and the Lichess token are encrypted with Windows DPAPI (only your Windows account on
 this computer can read them) or kept in the system keyring on macOS and Linux.

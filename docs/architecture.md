@@ -13,7 +13,7 @@ src/blunderprint/
 ├── srs.py           Drill schedule (FSRS-5): the review log, grades, undo and regrade, daily limit, suspended cards
 ├── stats.py         Statistics for Progress and Today: due cards, focus, the week goal and its run of weeks
 ├── backup.py        Daily database copies in the data folder's backups folder, restore
-├── export.py        Games as PGN (notes, marked mistakes), statistics as CSV, the weekly plan as iCalendar
+├── export.py        Games as PGN (notes, marks, better lines, evaluations, clocks), statistics as CSV, the plan as iCalendar
 ├── plan.py          Default weekly plan, milestones, mistake categories and the advice for each
 ├── lichess.py       Lichess API: OAuth (PKCE), puzzles, Board API games, game export
 ├── puzzles.py       Puzzle solving rules, puzzle drill schedule, sessions from plan tasks
@@ -29,6 +29,7 @@ src/blunderprint/
     ├── main_window.py  The five places, the coach panel, global shortcuts, undo, Train 10 min, daily backup
     ├── shell.py        Side rail, top bar, Undo toast, coach panel, the page stack
     ├── palette.py      Ctrl K command palette and the ? shortcut sheet
+    ├── export_dialog.py  The PGN export dialog (which games, what goes in, preview, Copy or Save)
     ├── icons.py        The line icons (SVG paths drawn in any colour) and the app icon
     └── eboard_link.py  Bluetooth LE connection (bleak on its own asyncio thread) and the board controller
 ```

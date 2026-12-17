@@ -279,6 +279,62 @@ def test_training_session_ends_when_no_cards_are_due(window):
     assert not window.drill.session_bar.isVisible()
 
 
+def test_pgn_export_dialog_copies_and_saves(window, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QApplication, QFileDialog
+
+    from blunderprint import export, pgnio
+    from blunderprint.ui.export_dialog import ExportDialog, all_games_scope
+
+    con = db.db()
+    gid = pgnio.import_text(con, PGN, ["TestPlayer"])[0][0]
+    con.execute("UPDATE games SET notes='Short of time.' WHERE id=?", (gid,))
+    con.commit()
+    dlg = ExportDialog([all_games_scope(con)], window)
+    assert "Short of time." in dlg.preview.toPlainText()
+    assert not dlg.note.isHidden() and "isn't analysed yet" in dlg.note.text()
+    dlg.boxes["notes"].setChecked(False)  # the preview follows the boxes
+    assert "Short of time." not in dlg.preview.toPlainText()
+    assert dlg.btn_copy.text() == "Copy to clipboard" and dlg.btn_save.text() == "Save as file…"
+    dlg.copy()
+    assert dlg.btn_copy.text() == "Copied ✓" and dlg.btn_cancel.text() == "Close"
+    assert QApplication.clipboard().text().startswith('[Event "Live Chess"]')
+    assert not export.load_options().notes  # kept for next time and for Copy PGN
+    target = tmp_path / "out.pgn"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_a, **_k: (str(target), ""))
+    dlg.save()
+    assert target.read_text(encoding="utf-8").startswith('[Event "Live Chess"]')
+    assert dlg.message == "Saved the game to out.pgn."
+    assert db.get(export.FOLDER_KEY) == str(tmp_path)
+
+
+def test_pgn_export_from_a_game_and_the_games_list(window, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+
+    from blunderprint import pgnio
+    from blunderprint.ui.export_dialog import ExportDialog
+
+    con = db.db()
+    first = pgnio.import_text(con, PGN, ["TestPlayer"])[0][0]
+    pgnio.import_text(con, PGN.replace("OpponentOne", "OpponentTwo").replace("2026.12.10", "2026.12.11"), ["TestPlayer"])
+    games = window.games
+    window.go(games)
+    view = games.open_game(first)
+    view.notes.setPlainText("Typed just now.")  # still waiting for the typing pause
+    view.copy_pgn()
+    assert "Typed just now." in QApplication.clipboard().text()
+    assert view.btn_copy.text() == "Copied ✓" and window.toast.isVisible()
+    view.close()
+
+    seen = []
+    monkeypatch.setattr(ExportDialog, "exec", lambda self: seen.append([(s.label, s.detail) for s in self.scopes]) or 0)
+    games.search.setText("OpponentOne")
+    games.table.selectRow(0)
+    games.export_pgn()
+    assert seen[-1] == [("The selected game", ""), ("The game shown", "search “OpponentOne”"), ("All 2 games", "")]
+    games.export_pgn([first])
+    assert seen[-1][0][0] == "OpponentOne vs TestPlayer"
+
+
 def test_settings_training_backup_and_sections(window):
     from blunderprint import backup, stats
 

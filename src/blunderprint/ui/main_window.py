@@ -152,6 +152,7 @@ class MainWindow(QMainWindow):
         self.games.syncRequested.connect(self.sync)
         self.games.dataChanged.connect(self._soon_refresh)
         self.games.undoable.connect(self.offer_undo)
+        self.games.notice.connect(lambda text: self.toast.show_message(text, seconds=6))
         self.drill.openGame.connect(self.games.open_game)
         self.drill.dataChanged.connect(self._soon_refresh)
         self.drill.askCoach.connect(self._ask_coach)
