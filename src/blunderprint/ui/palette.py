@@ -225,6 +225,8 @@ KEYMAP: list[tuple[str, list[tuple[str, str]]]] = [
     ("In a game", [
         ("Previous or next move", "← →"),
         ("First or last move", "Home End"),
+        ("Copy the game as PGN", "Ctrl Shift C"),
+        ("Export the game as PGN", "Ctrl S"),
     ]),
     ("Puzzles", [
         ("Next puzzle", "Enter"),

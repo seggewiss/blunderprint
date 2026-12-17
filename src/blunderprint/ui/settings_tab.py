@@ -30,6 +30,7 @@ from .. import __version__, analysis, backup, coach, db, export, human, lichess,
 from .charts import card
 from .eboard_link import available as eboard_available
 from .eboard_link import controller as eboard_controller
+from .export_dialog import ExportDialog, all_games_scope
 
 
 class SettingsTab(QWidget):
@@ -309,8 +310,8 @@ class SettingsTab(QWidget):
         export_head = QLabel("Export")
         export_head.setStyleSheet("font-weight: 600; margin-top: 8px;")
         l.addWidget(export_head)
-        hint = QLabel("Your games as PGN with your notes and marked mistakes, statistics for a spreadsheet, and your "
-                      "weekly plan for any calendar app.")
+        hint = QLabel("Your games as PGN, with your notes, marked mistakes, better lines, evaluations and clock times "
+                      "as you choose; statistics for a spreadsheet; and your weekly plan for any calendar app.")
         hint.setObjectName("muted")
         hint.setWordWrap(True)
         l.addWidget(hint)
@@ -763,7 +764,10 @@ class SettingsTab(QWidget):
         self.notice.emit(f"Saved {Path(path).name}.")
 
     def export_pgn(self) -> None:
-        self._save_text("Export games", "blunderprint-games.pgn", "PGN files (*.pgn)", export.games_pgn)
+        """The export dialog for all games: what goes into the file, a preview, Copy or Save."""
+        dlg = ExportDialog([all_games_scope(db.db())], self)
+        if dlg.exec() == ExportDialog.DialogCode.Accepted and dlg.message:
+            self.notice.emit(dlg.message)
 
     def export_csv(self) -> None:
         self._save_text("Export statistics", "blunderprint-games.csv", "CSV files (*.csv)", export.games_csv)

@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFileDialog,
+    QFrame,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -38,6 +39,8 @@ from .. import analysis, db, pgnio, plan
 from . import theme
 from .board import BEST_ARROW, INFO_ARROW, PLAYED_ARROW, Arrow, BoardWidget
 from .charts import EvalGraph
+from .export_dialog import ExportDialog, Scope, all_games_scope, game_scope
+from .export_dialog import copy_pgn as copy_games_pgn
 
 RESULT_TEXT = {"win": "Win", "loss": "Loss", "draw": "Draw"}
 RESULT_COLOR = {"win": theme.GOOD_TEXT, "loss": theme.SERIOUS, "draw": theme.TEXT_2}
@@ -94,8 +97,9 @@ class GamesTab(QWidget):
     syncRequested = Signal(str)
     dataChanged = Signal()
     undoable = Signal(str, object)  # toast text, a function that takes the action back
+    notice = Signal(str)            # a short message for the toast
 
-    COLS = ["Date", "Side", "Opponent", "Opp. Elo", "My Elo", "Result", "Type", "Opening", "Accuracy",
+    COLS =["Date", "Side", "Opponent", "Opp. Elo", "My Elo", "Result", "Type", "Opening", "Accuracy",
             "?!", "?", "??", "Status"]
 
     def __init__(self, parent=None):
@@ -113,7 +117,10 @@ class GamesTab(QWidget):
         b_paste.clicked.connect(self._paste)
         b_file = QPushButton("Open PGN file")
         b_file.clicked.connect(self._open_file)
-        for b in (b_sync, b_li, b_paste, b_file):
+        b_export = QPushButton("Export PGN…")
+        b_export.setToolTip("Export the selected games, the games shown or all of them as PGN")
+        b_export.clicked.connect(lambda: self.export_pgn())
+        for b in (b_sync, b_li, b_paste, b_file, b_export):
             bar.addWidget(b)
         bar.addStretch(1)
         self.filter = QComboBox()
@@ -148,7 +155,8 @@ class GamesTab(QWidget):
         hh.setSectionResizeMode(QHeaderView.ResizeToContents)
         hh.setSectionResizeMode(7, QHeaderView.Stretch)
         lay.addWidget(self.table, 1)
-        tip = QLabel("Double-click a game to open it. Right-click to set your side, analyse again or delete.")
+        tip = QLabel("Double-click a game to open it. Right-click to copy or export it, set your side, analyse again "
+                     "or delete.")
         tip.setObjectName("muted")
         lay.addWidget(tip)
 
@@ -248,12 +256,20 @@ class GamesTab(QWidget):
         a_b = m.addAction("I was Black")
         a_n = m.addAction("Not my game")
         m.addSeparator()
+        a_copy = m.addAction("Copy PGN")
+        a_export = m.addAction("Export the game as PGN…" if len(ids) == 1 else f"Export {len(ids)} games as PGN…")
+        m.addSeparator()
         a_web = m.addAction("Open on website")
         a_del = m.addAction(f"Delete {len(ids)} game(s)")
         act = m.exec(self.table.viewport().mapToGlobal(pos))
         con = db.db()
         if act == a_open:
             self.open_game(ids[0])
+        elif act == a_copy:
+            self._flush_notes()
+            self.notice.emit(copy_games_pgn(ids))
+        elif act == a_export:
+            self.export_pgn(ids)
         elif act == a_an:
             self.analyseRequested.emit(ids)
         elif act in (a_w, a_b, a_n):
@@ -282,11 +298,51 @@ class GamesTab(QWidget):
     def paste_pgn(self) -> None:
         self._paste()
 
+    # ------------------------------------------------------------------ export
+    def _selected_ids(self) -> list[int]:
+        return [self._gid(r) for r in sorted({i.row() for i in self.table.selectedIndexes()})]
+
+    def _shown_ids(self) -> list[int]:
+        return [self._gid(r) for r in range(self.table.rowCount())]
+
+    def _filter_text(self) -> str:
+        bits = [self.filter.currentText()] if self.filter.currentIndex() > 0 else []
+        if self.search.text().strip():
+            bits.append(f"search “{self.search.text().strip()}”")
+        return " · ".join(bits)
+
+    def _flush_notes(self) -> None:
+        """Notes typed in an open game reach the database before it's exported."""
+        for v in self.views:
+            v.flush_notes()
+
+    def export_pgn(self, ids: list[int] | None = None) -> None:
+        """The export dialog for these games, or a choice of the selected games, the games shown and all games."""
+        self._flush_notes()
+        con = db.db()
+        if ids is not None:
+            n = len(ids)
+            scopes = [game_scope(con, ids[0]) if n == 1 else Scope(f"The {n} selected games", ids)]
+        else:
+            scopes = []
+            selected, shown = self._selected_ids(), self._shown_ids()
+            if selected:
+                scopes.append(Scope("The selected game" if len(selected) == 1 else
+                                    f"The {len(selected)} selected games", selected))
+            if self._filter_text() and shown:
+                scopes.append(Scope("The game shown" if len(shown) == 1 else f"The {len(shown)} games shown", shown,
+                                    self._filter_text()))
+            scopes.append(all_games_scope(con))
+        dlg = ExportDialog(scopes, self)
+        if dlg.exec() == QDialog.DialogCode.Accepted and dlg.message:
+            self.notice.emit(dlg.message)
+
     # ------------------------------------------------------------------ viewer
     def open_game(self, game_id: int, ply: int | None = None) -> GameView:
         view = GameView(game_id, self, ply)
         view.analyseRequested.connect(self.analyseRequested)
         view.changed.connect(self.dataChanged)
+        view.notice.connect(self.notice)
         view.destroyed.connect(lambda *_: self.views.remove(view) if view in self.views else None)
         self.views.append(view)
         view.show()
@@ -310,6 +366,7 @@ class GamesTab(QWidget):
 class GameView(QDialog):
     analyseRequested = Signal(list)
     changed = Signal()
+    notice = Signal(str)  # a short message for the main window's toast
 
     def __init__(self, game_id: int, parent=None, start_ply: int | None = None):
         super().__init__(parent)
@@ -356,10 +413,18 @@ class GameView(QDialog):
         rl.addWidget(self.header)
         rl.addWidget(self.sub)
         row = QHBoxLayout()
-        self.hide_engine = QCheckBox("Hide engine (analyse it yourself first)")
-        self.hide_engine.toggled.connect(self._render)
-        row.addWidget(self.hide_engine)
-        row.addStretch(1)
+        self.btn_copy = QPushButton("Copy PGN")
+        self.btn_copy.setToolTip("Copy this game as PGN, with the boxes you ticked last time in Export (Ctrl Shift C)")
+        self.btn_copy.clicked.connect(self.copy_pgn)
+        row.addWidget(self.btn_copy)
+        self.btn_export = QPushButton("Export PGN…")
+        self.btn_export.setToolTip("Choose what goes into the PGN, then copy or save it (Ctrl S)")
+        self.btn_export.clicked.connect(self.export_pgn)
+        row.addWidget(self.btn_export)
+        rule = QFrame()
+        rule.setFrameShape(QFrame.Shape.VLine)
+        rule.setStyleSheet(f"color: {theme.BORDER_STRONG};")
+        row.addWidget(rule)
         self.btn_analyse = QPushButton("Analyse again")
         self.btn_analyse.clicked.connect(lambda: (self.analyseRequested.emit([self.game_id]),
                                                   self.detail.setText("Analysing… this view updates when it's done.")))
@@ -367,7 +432,15 @@ class GameView(QDialog):
         self.btn_web = QPushButton("Open on website")
         self.btn_web.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(self.game["url"])))
         row.addWidget(self.btn_web)
+        row.addStretch(1)
         rl.addLayout(row)
+        self.hide_engine = QCheckBox("Hide engine (analyse it yourself first)")
+        self.hide_engine.toggled.connect(self._render)
+        rl.addWidget(self.hide_engine)
+        self._done_timer = QTimer(self)  # puts "Copy PGN" and "Export PGN…" back after "Copied ✓" / "Saved ✓"
+        self._done_timer.setSingleShot(True)
+        self._done_timer.timeout.connect(lambda: (self.btn_copy.setText("Copy PGN"),
+                                                  self.btn_export.setText("Export PGN…")))
         self.detail = QLabel()
         self.detail.setWordWrap(True)
         self.detail.setTextFormat(Qt.RichText)
@@ -424,6 +497,8 @@ class GameView(QDialog):
         for key, fn in ((Qt.Key_Left, lambda: self.go(self.pos - 1)), (Qt.Key_Right, lambda: self.go(self.pos + 1)),
                         (Qt.Key_Home, lambda: self.go(0)), (Qt.Key_End, lambda: self.go(len(self.boards) - 1))):
             QShortcut(QKeySequence(key), self, activated=fn)
+        QShortcut(QKeySequence("Ctrl+Shift+C"), self).activated.connect(self.copy_pgn)
+        QShortcut(QKeySequence("Ctrl+S"), self).activated.connect(self.export_pgn)
 
         self.load()
         if start_ply is not None:
@@ -538,10 +613,29 @@ class GameView(QDialog):
         con.execute("UPDATE games SET notes=? WHERE id=?", (self.notes.toPlainText(), self.game_id))
         con.commit()
 
-    def closeEvent(self, e) -> None:
+    def flush_notes(self) -> None:
+        """Save notes still waiting for the typing pause, before an export reads them."""
         if self._save_timer.isActive():
             self._save_timer.stop()
             self._save_notes()
+
+    # ------------------------------------------------------------------ export
+    def copy_pgn(self) -> None:
+        self.flush_notes()
+        self.notice.emit(copy_games_pgn([self.game_id]))
+        self.btn_copy.setText("Copied ✓")
+        self._done_timer.start(2000)
+
+    def export_pgn(self) -> None:
+        self.flush_notes()
+        dlg = ExportDialog([game_scope(db.db(), self.game_id)], self)
+        if dlg.exec() == QDialog.DialogCode.Accepted and dlg.message:
+            self.notice.emit(dlg.message)
+            self.btn_export.setText("Saved ✓")
+            self._done_timer.start(2000)
+
+    def closeEvent(self, e) -> None:
+        self.flush_notes()
         pos = cast(int, self.pos)  # the move shown (this class's own pos, not QWidget.pos)
         if 0 < pos < len(self.boards) - 1 or self.notes.toPlainText().strip():  # Today offers to continue here
             db.put("continue", json.dumps({"kind": "game", "id": self.game_id, "pos": pos,

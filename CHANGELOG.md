@@ -6,6 +6,20 @@ All notable changes to Blunderprint are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Export games as PGN from where you look at them: *Copy PGN* (Ctrl Shift C) and *Export PGN…* (Ctrl S) in an
+  open game, *Export PGN…* in the Games list for the selected games, the games shown or all, and *Copy PGN* and
+  *Export 3 games as PGN…* in the list's right-click menu.
+- The export dialog chooses what goes into the file: your notes, your marked mistakes, Stockfish's better line as
+  a variation, evaluations (`[%eval]`) and clock times, with a preview of the first game. The choice is kept for
+  next time and for *Copy PGN*.
+
+### Changed
+
+- *Games (PGN)* in Settings and *Export games as PGN* in Ctrl K open the export dialog. Its defaults give the same
+  file as before. Each move's comment is now one `{ }`, evaluation first, the way Lichess writes it.
+
 ## [1.1.0] - 2026-12-16
 
 A new desktop layout: a side rail with five places, a shorter Today that starts with *Start training*, and a

@@ -24,7 +24,7 @@ data, run `python tools/demo_data.py demo-data` and set `BLUNDERPRINT_DATA=demo-
 
 ## Checks
 
-CI runs these on every pull request. Run them before pushing:
+CI runs these on Linux (Python 3.12 and 3.13) for every pull request and push to `main`. Run them before pushing:
 
 ```powershell
 ruff check src tests tools
@@ -56,9 +56,9 @@ python -m pytest -m "not network"
 2. Set `__version__` in `src/blunderprint/__init__.py`.
 3. Commit, then tag and push: `git tag v1.2.3 && git push origin v1.2.3`.
 
-The release workflow checks that the tag matches the version, runs the tests, builds and self-tests the
-portable Windows app, and publishes a GitHub release with the zip, wheel, sdist, checksums and the changelog
-section as notes.
+Nothing is built on GitHub. Build the portable Windows app locally with `python tools/make_portable.py` (add
+`--zip` for an archive) and check it with `--selftest` on demo data (see [docs/architecture.md](docs/architecture.md#diagnostics)).
+`python tools/release_notes.py 1.2.3` prints that version's changelog section.
 
 ## Electronic boards
 
