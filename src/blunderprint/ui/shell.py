@@ -189,7 +189,7 @@ class TopBar(QFrame):
 
 
 class Toast(QFrame):
-    """A short message at the bottom right, with Undo for ten seconds."""
+    """A short message at the bottom right, with Undo or another action (such as Open) for ten seconds."""
 
     def __init__(self, parent: QWidget):
         super().__init__(parent)
@@ -202,6 +202,9 @@ class Toast(QFrame):
         self.undo_btn.setObjectName("flat")
         self.undo_btn.setToolTip("Ctrl Z")
         self.undo_btn.clicked.connect(self._undo)
+        self.action_btn = QPushButton()
+        self.action_btn.setObjectName("flat")
+        self.action_btn.clicked.connect(self._action)
         close = QPushButton()
         close.setObjectName("flat")
         close.setIcon(icons.icon("close", theme.TEXT_2, size=14))
@@ -209,18 +212,25 @@ class Toast(QFrame):
         close.clicked.connect(self.hide)
         lay.addWidget(self.label)
         lay.addWidget(self.undo_btn)
+        lay.addWidget(self.action_btn)
         lay.addWidget(close)
         self._fn: Callable[[], None] | None = None
+        self._act: Callable[[], object] | None = None
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self.hide)
         parent.installEventFilter(self)
         self.hide()
 
-    def show_message(self, text: str, undo: Callable[[], None] | None = None, seconds: int = 10) -> None:
+    def show_message(self, text: str, undo: Callable[[], None] | None = None, seconds: int = 10,
+                     action: tuple[str, Callable[[], object]] | None = None) -> None:
+        """`action`: a button's text and what it does, such as ('Open', open the saved file)."""
         self.label.setText(text)
         self._fn = undo
         self.undo_btn.setVisible(undo is not None)
+        self._act = action[1] if action else None
+        self.action_btn.setText(action[0] if action else "")
+        self.action_btn.setVisible(action is not None)
         self.adjustSize()
         self._place()
         self.show()
@@ -229,6 +239,12 @@ class Toast(QFrame):
 
     def _undo(self) -> None:
         fn, self._fn = self._fn, None
+        self.hide()
+        if fn is not None:
+            fn()
+
+    def _action(self) -> None:
+        fn, self._act = self._act, None
         self.hide()
         if fn is not None:
             fn()

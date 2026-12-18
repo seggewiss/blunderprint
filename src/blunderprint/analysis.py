@@ -110,6 +110,37 @@ def pov(cp_white: int, color: chess.Color) -> int:
     return cp_white if color == chess.WHITE else -cp_white
 
 
+# Categories whose move gives something away by itself: never "only let the chance go"
+LOSES_SOMETHING = {"Hung a piece", "Allowed a tactic", "Allowed mate"}
+
+
+ABOUT_EQUAL = (42.0, 58.0)  # win %: 'about equal' (explain.STANDINGS), about -0.9 to +0.9
+
+
+def only_missed(cp_after: int, before_cp: int, prev_cp: int | None = None) -> bool:
+    """Whether a move that misses the chance is no mistake in itself: it keeps what the player had before the chance
+    came, that is before the opponent's last move (or before this move, if that was worse). Scores from the mover's
+    view. It keeps it when it loses less than a mistake's worth of winning chances (10 %) against that, or when it
+    was about equal then and still is: 9.Na4 at -0.2 after Black's 8...Ne7 blunder (+8.2), when it was +0.8 before
+    it, only let the chance go. 13.Qa3 from +0.1 to -1.2 is a mistake in itself, and so is allowing mate."""
+    ref = before_cp if prev_cp is None else min(before_cp, prev_cp)
+    if cp_after <= -(MATE - 1000) < ref:
+        return False
+    low, high = ABOUT_EQUAL
+    after, had = win_pct(cp_after), win_pct(ref)
+    return after > had - MISTAKE or (had < high and after >= low)
+
+
+def let_go(category: str | None, color: chess.Color, eval_before: int | None, eval_after: int | None,
+           prev_eval: int | None = None) -> bool:
+    """Whether a game move judged a mistake against the best move only let the chance go (only_missed). Scores from
+    White's view, as the moves table stores them; prev_eval is the score before the opponent's last move."""
+    if category in LOSES_SOMETHING or eval_before is None or eval_after is None:
+        return False
+    return only_missed(pov(eval_after, color), pov(eval_before, color),
+                       None if prev_eval is None else pov(prev_eval, color))
+
+
 def clip(cp: int) -> int:
     return max(-1000, min(1000, cp))
 
@@ -408,7 +439,13 @@ def analyse_and_store(con: sqlite3.Connection, engine: chess.engine.SimpleEngine
 # ------------------------------------------------------------------ drill
 
 ATTEMPT_LIMIT = chess.engine.Limit(depth=16, time=0.8)
+THREAT_LIMIT = chess.engine.Limit(depth=14, time=0.4)  # what the opponent would play if it were their turn
 SAME_AS_BEST = 2.0  # win % : below this the move is as good as the engine's, not just good enough
+
+# The three outcomes of a drill try
+SOLVED = "solved"           # the move, or one about as good that doesn't lose material the move keeps
+SOUND = "sound"             # not the best, but it gives nothing away: no material, and no worse than before the chance
+MISTAKE_OUTCOME = "mistake"  # it loses material, or leaves the position clearly worse than before the chance
 
 
 @dataclass
@@ -430,6 +467,9 @@ class Attempt:
     hint: str = ""           # after a miss: a nudge toward the solution that doesn't give it away
     best_pv: list[chess.Move] = field(default_factory=list)    # from the position, starting with the solution
     played_pv: list[chess.Move] = field(default_factory=list)  # from the position, starting with the player's move
+    outcome: str = MISTAKE_OUTCOME  # SOLVED, SOUND (gives nothing away, but lets the chance go) or MISTAKE_OUTCOME
+    move_text: str = ""      # the solution's reason: its point, the threat it stops, or that it's a quiet move
+    try_text: str = ""       # what the player's move costs, if anything (empty when solved)
 
 
 def material_name(n: int) -> str:
@@ -466,15 +506,51 @@ def keeps_text(cp: int) -> str:
     return "It holds on as well as you can."
 
 
+def threat(engine: chess.engine.SimpleEngine, board: chess.Board,
+           limit: chess.engine.Limit = THREAT_LIMIT) -> tuple[chess.Board, list[chess.Move], int] | None:
+    """What the side NOT to move would play if it were its turn: the board it plays from (numbered as it would be),
+    its line, and its score from its own view. None in check, or without a line."""
+    if board.is_check():
+        return None
+    b = board.copy(stack=False)
+    b.turn = not b.turn
+    b.ep_square = None
+    if board.turn == chess.BLACK:  # Black was to move at move 14: White's threat would come at move 15
+        b.fullmove_number += 1
+    if b.is_check() or not b.is_valid():
+        return None
+    cp_white, pv = evaluate(engine, b, limit)
+    return (b, pv, pov(cp_white, b.turn)) if pv else None
+
+
+def outcome_of(board: chess.Board, a: Attempt, before_cp: int | None, prev_cp: int | None = None) -> str:
+    """SOLVED, SOUND or MISTAKE_OUTCOME for a judged try (check_attempt). Material counts as the explanations count
+    it (explain.counted: only when the score agrees). A try that loses material the solution keeps is never solved,
+    even when the scores are close; one that loses none and keeps what the player had before the chance came
+    (only_missed: before the opponent's last move, prev_cp) is sound."""
+    from . import explain  # here: explain imports this module
+
+    tried = explain.counted(board, a.played_pv, a.cp_played)[1] if a.played_pv else 0
+    kept = explain.counted(board, a.best_pv, a.cp_best)[1] if a.best_pv else 0
+    loses = tried < min(0, kept)
+    if a.ok and not loses:
+        return SOLVED
+    if not loses and before_cp is not None and only_missed(a.cp_played, before_cp, prev_cp):
+        return SOUND
+    return MISTAKE_OUTCOME
+
+
 def check_attempt(engine: chess.engine.SimpleEngine, fen: str, move: chess.Move, game_uci: str | None = None,
                   limit: chess.engine.Limit = ATTEMPT_LIMIT, target_uci: str | None = None,
-                  before_cp: int | None = None) -> Attempt:
+                  before_cp: int | None = None, prev_cp: int | None = None) -> Attempt:
     """Judge a drill answer like a coach, not like a 3500 engine: any move that isn't a mistake (10+ % winning
-    chances lost against the solution), doesn't miss a mate or a tactic, and isn't the game move counts.
+    chances lost against the solution), doesn't miss a mate or a tactic, and isn't the game move counts (ok).
 
     The solution is target_uci, the card's human-best move (human.py), or else the engine's best move. It and the
     player's move are scored in one search, so search noise can't decide between them. before_cp: the position's
-    score before the move (mover's view), so the reasons can say the position was already worse."""
+    score before the move (mover's view), so the reasons can say the position was already worse; prev_cp: the score
+    before the opponent's last move, for the outcome (outcome_of). move_text says why the solution works, try_text
+    what the player's move costs."""
     from . import explain  # here: explain imports this module
 
     board = chess.Board(fen)
@@ -496,9 +572,18 @@ def check_attempt(engine: chess.engine.SimpleEngine, fen: str, move: chess.Move,
     after.push(move)
     a.line = after.variation_san(played_pv[1:7]) if len(played_pv) > 1 else ""
     a.gained_played = min(material_swing(board, played_pv, color, 4, 10), material_swing(board, played_pv, color, 8, 12))
+    # Why the solution works; when it has no point of its own, the threat it stops (one more short search)
+    stops = None
+    if not explain.sentence(board, target, color):
+        try:
+            stops = threat(engine, board)
+        except chess.engine.EngineError:
+            stops = None
+    a.move_text = explain.move_reason(board, best_pv, cp_best, before_cp, stops)
     if move == target and not (game_uci and move.uci() == game_uci):
         a.line, a.gained_played = a.best_line, a.gained_best
         a.why = explain.why_move(board, best_pv, cp_best, before_cp)
+        a.outcome = SOLVED
         return a
     a.drop = max(0.0, win_pct(a.cp_best) - win_pct(a.cp_played))
     lost = a.gained_best - a.gained_played
@@ -522,6 +607,9 @@ def check_attempt(engine: chess.engine.SimpleEngine, fen: str, move: chess.Move,
         a.why = explain.why_move(board, played_pv, a.cp_played, before_cp)
     else:
         a.why = explain.why_better(board, best_pv, a.cp_best, played_pv, a.cp_played, before_cp)
+    a.outcome = outcome_of(board, a, before_cp, prev_cp)
+    a.try_text = explain.try_reason(board, played_pv, a.cp_played, a.outcome, before_cp,
+                                    game_move=a.verdict == "game move", best=target)
     return a
 
 

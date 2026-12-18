@@ -100,11 +100,11 @@ def test_analysis_schedule_still_returns_the_due_date(con, card):
     assert due == (dt.date.today() + dt.timedelta(days=1)).isoformat()
 
 
-def test_grade_for():
-    assert srs.grade_for(first_try=True, hints=0, gave_up=False) == srs.GOOD
-    assert srs.grade_for(first_try=True, hints=2, gave_up=False) == srs.HARD
-    assert srs.grade_for(first_try=False, hints=0, gave_up=False) == srs.AGAIN
-    assert srs.grade_for(first_try=True, hints=0, gave_up=True) == srs.AGAIN
+def test_grade_for_counts_a_sound_move_as_hard():
+    assert srs.grade_for("solved") == srs.GOOD
+    assert srs.grade_for("sound") == srs.HARD  # nothing given away, but the chance let go: back sooner
+    assert srs.grade_for("mistake") == srs.AGAIN
+    assert srs.grade_for("missed") == srs.AGAIN
 
 
 def test_suspended_cards_and_the_daily_limit(con, card):
