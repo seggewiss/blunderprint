@@ -6,7 +6,7 @@ import sqlite3
 import chess.engine
 import pytest
 
-from blunderprint import analysis, db, pgnio
+from blunderprint import analysis, db, explain, pgnio
 
 # Black mates on f2 after White's rook wanders off (11.Ra2? 12.Rc2??).
 PGN = """[Event "Live Chess"]
@@ -65,6 +65,20 @@ def test_win_chances_are_symmetric_and_bounded():
     assert analysis.win_pct(300) + analysis.win_pct(-300) == pytest.approx(100.0)
     assert analysis.win_pct(-analysis.MATE) == pytest.approx(0.0)
     assert analysis.win_pct(analysis.MATE) == pytest.approx(100.0)
+
+
+def test_a_move_that_only_missed_the_chance_is_no_mistake_in_itself():
+    # White was +0.8; Black's 8...Ne7 blunder made it +8.2 (9.Nb5 wins). 9.Re1 (+0.7) and 9.Na4 (-0.1) only let the
+    # chance go; a move to -1.5 gives away more than the opponent had offered.
+    assert analysis.only_missed(65, 817, 83) and analysis.only_missed(-7, 817, 83)
+    assert not analysis.only_missed(-150, 817, 83)
+    assert not analysis.only_missed(-analysis.MATE + 3, 817, 83)  # allows mate
+    assert not analysis.only_missed(65, 817)  # no move before it: the chance was there all along
+    # As stored: White's view, and for Black the other way round
+    assert analysis.let_go("Missed tactic", chess.WHITE, 817, 65, 83)
+    assert analysis.let_go("Missed tactic", chess.BLACK, -817, -65, -83)
+    assert not analysis.let_go("Hung a piece", chess.WHITE, 817, 65, 83)  # loses something by itself
+    assert not analysis.let_go("Missed tactic", chess.WHITE, None, 65, 83)
 
 
 @pytest.mark.engine
@@ -142,3 +156,84 @@ def test_drill_miss_says_why_in_chess_terms(engine):
     assert not a.ok
     assert "leaves your bishop on e3 without a defender" in a.why and "Qxe3+" in a.why
     assert a.hint.startswith("There's a move here that wins")
+
+
+# ---------------------------------------------------------------------- a locked drill card: outcome and texts
+# White to move: Black's queen on d5 hangs to Rxd5
+HANGS = "4k3/8/8/3q4/8/8/3R4/4K3 w - - 0 1"
+
+
+def _try(ok: bool, played: list[str], cp_played: int, cp_best: int = 900) -> analysis.Attempt:
+    return analysis.Attempt(ok=ok, drop=0, verdict="", cp_played=cp_played, cp_best=cp_best,
+                            played_pv=[chess.Move.from_uci(u) for u in played],
+                            best_pv=[chess.Move.from_uci("d2d5")])
+
+
+def test_outcome_sound_when_the_try_keeps_what_you_had_before_the_chance():
+    board = chess.Board(HANGS)
+    quiet = _try(False, ["d2c2", "e8d7"], 0)
+    # Equal before Black's blunder: a quiet move that keeps equal only lets the chance go (Hard)
+    assert analysis.outcome_of(board, quiet, before_cp=900, prev_cp=0) == analysis.SOUND
+    # Winning before it too: then the same move throws a won position away
+    assert analysis.outcome_of(board, quiet, before_cp=900) == analysis.MISTAKE_OUTCOME
+    assert analysis.outcome_of(board, _try(True, ["d2d5"], 900), 900) == analysis.SOLVED
+    # The 9.Na4 card: about equal (+0.83) before the chance, and the try's quick search says -0.50 one run, -0.02
+    # the next: still about equal, so sound either way. A pawn and more below equal is a mistake
+    assert analysis.outcome_of(board, _try(False, ["d2c2", "e8d7"], -50), 900, 83) == analysis.SOUND
+    assert analysis.outcome_of(board, _try(False, ["d2c2", "e8d7"], -110), 900, 83) == analysis.MISTAKE_OUTCOME
+
+
+def test_only_missed_keeps_what_you_had():
+    assert analysis.only_missed(-50, 817, 83)       # 9.Na4: about equal before the chance, about equal after
+    assert not analysis.only_missed(-115, 27, 14)   # 13.Qa3: equal before, worse after
+    assert analysis.only_missed(250, 900, 300)      # better before, still better: within a mistake's worth
+    assert not analysis.only_missed(0, 900, 300)    # better before (+3.0), only equal after: a mistake in itself
+    assert not analysis.only_missed(-99999, 900, 0)  # allows mate
+
+
+def test_outcome_a_try_that_loses_material_is_never_sound_or_solved():
+    board = chess.Board(HANGS)
+    hangs = ["d2d4", "d5d4"]  # Rd4?? Qxd4
+    assert analysis.outcome_of(board, _try(False, hangs, -900), 900, -900) == analysis.MISTAKE_OUTCOME
+    assert analysis.outcome_of(board, _try(True, hangs, -900), 900) == analysis.MISTAKE_OUTCOME
+
+
+def test_locked_card_texts():
+    board = chess.Board(HANGS)
+    rxd5 = [board.parse_san("Rxd5")]
+    quiet = [board.parse_san("Rc2"), chess.Move.from_uci("e8d7")]
+    assert explain.move_reason(board, rxd5, 900, 900) == ("Rxd5 takes Black's queen on d5 for free. In that line you "
+                                                          "win a queen (+9.0).")
+    assert explain.try_reason(board, quiet, 0, "sound", 900) == ("It gives nothing away: afterwards it's about equal "
+                                                                 "(+0.0). But it lets the chance go.")
+    assert explain.try_reason(board, quiet, 0, "sound", game_move=True).startswith("That's your game move. ")
+    assert explain.try_reason(board, quiet, 0, "solved", best=rxd5[0]).startswith("About as good as 1.Rxd5:")
+    assert explain.try_reason(board, rxd5, 900, "solved", best=rxd5[0]) == ""
+    hangs = [board.parse_san("Rd4"), chess.Move.from_uci("d5d4")]
+    # What the move costs, in its own line; not 'Black answers ...: it takes your ...'
+    assert explain.try_reason(board, hangs, -900, "mistake", 900) == "In that line you lose a rook (-9.0): 1... Qxd4."
+    bare = chess.Board("4k3/8/8/8/8/8/8/4K3 w - - 0 1")
+    assert explain.move_reason(bare, [bare.parse_san("Ke2")], 0, 0).startswith(
+        "There's no tactic here: Ke2 is a quiet move.")
+    assert explain.settled(board, [*rxd5, chess.Move.from_uci("e8e7"), chess.Move.from_uci("e1e2")]) == rxd5
+
+
+def test_a_defence_is_explained_by_the_threat_it_stops():
+    board = chess.Board(HANGS.replace(" w ", " b "))  # Black to move: White threatens 2.Rxd5
+    them = board.copy()
+    them.turn = chess.WHITE
+    them.fullmove_number += 1
+    threat = (them, [them.parse_san("Rxd5")], 900)
+    assert explain.label(board, board.parse_san("Qh5")) == "1...Qh5"
+    assert explain.threat_text(board, [board.parse_san("Qh5")], threat) == "White's threat 2. Rxd5, which wins " \
+                                                                           "White a queen"
+    # A line that loses the queen anyway doesn't stop it
+    qd4 = board.parse_san("Qd4")
+    assert explain.threat_text(board, [qd4, chess.Move.from_uci("d2d4")], threat) == ""
+
+
+def test_puzzle_reason_says_what_the_solution_does():
+    board = chess.Board("6k1/5ppp/8/8/8/8/5PPP/R2R2K1 w - - 0 1")
+    assert explain.puzzle_reason(board, [board.parse_san("Ra8#")]) == "Ra8# is checkmate."
+    hangs = chess.Board(HANGS)
+    assert explain.puzzle_reason(hangs, [hangs.parse_san("Rxd5")]).endswith("In the puzzle's line you win a queen.")

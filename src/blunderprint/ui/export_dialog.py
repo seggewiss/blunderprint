@@ -1,4 +1,5 @@
-"""Export games as PGN: which games, what goes into the file, a preview of the first game, Copy or Save."""
+"""Export games as PGN: which games, what goes into the file, a preview of the first game, Copy or Save. And one
+position, from a locked Drill or Puzzles card: its preview, Copy or Save."""
 from __future__ import annotations
 
 import datetime as dt
@@ -75,6 +76,109 @@ def copy_pgn(ids: list[int]) -> str:
         QGuiApplication.restoreOverrideCursor()
     QGuiApplication.clipboard().setText(text)
     return f"Copied {games_label(len(ids))} as PGN."
+
+
+def save_position(parent: QWidget, text: str, name: str) -> Path | None:
+    """Save one position's PGN (a locked Drill or Puzzles card) where the player says, starting in the folder of the
+    last export. The saved file, or None when they cancelled or it couldn't be written (they've been told)."""
+    if not text:
+        return None
+    con = db.db()
+    folder = Path(db.get(export.FOLDER_KEY, con) or Path.home())
+    if not folder.is_dir():
+        folder = Path.home()
+    path, _ = QFileDialog.getSaveFileName(parent, "Export the position as PGN", str(folder / name),
+                                          "PGN files (*.pgn);;All files (*)")
+    if not path:
+        return None
+    try:
+        with open(path, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+    except OSError as exc:
+        QMessageBox.warning(parent, "Export", f"Couldn't save the PGN: {exc}")
+        return None
+    db.put(export.FOLDER_KEY, str(Path(path).parent), con)
+    return Path(path)
+
+
+class PositionDialog(QDialog):
+    """Export PGN on a locked Drill or Puzzles card: the PGN exactly as it goes out, then Copy (the default: paste it
+    into Fritz) or Save as file. After Save, `saved` is the file."""
+
+    def __init__(self, text: str, name: str, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setWindowTitle("Export the position as PGN")
+        self.resize(760, 520)
+        self.text, self.name = text, name
+        self.saved: Path | None = None
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(24, 20, 24, 16)
+        root.setSpacing(8)
+        head = QLabel(html.escape(name.removesuffix(".pgn")))
+        head.setStyleSheet("font-weight: 600; font-size: 12pt;")
+        root.addWidget(head)
+        about = QLabel("It starts at the card's position, with your try and where the card is from. The solution "
+                       "isn't in it, so it stays a fresh try.")
+        about.setObjectName("muted")
+        about.setWordWrap(True)
+        root.addWidget(about)
+        root.addSpacing(6)
+        top = QHBoxLayout()
+        top.addWidget(QLabel("<b>Preview</b>"))
+        top.addStretch(1)
+        exact = QLabel("exactly as copied or saved")
+        exact.setObjectName("muted")
+        top.addWidget(exact)
+        root.addLayout(top)
+        self.preview = QPlainTextEdit(text)
+        self.preview.setReadOnly(True)
+        self.preview.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        self.preview.setStyleSheet(f"font-family: '{_mono()}'; font-size: 9pt; background: {theme.SURFACE};")
+        root.addWidget(self.preview, 1)
+
+        foot = QHBoxLayout()
+        foot.setSpacing(10)
+        self.info = QLabel(f"Saves as <b style='color:{theme.TEXT}'>{html.escape(name)}</b>")
+        self.info.setObjectName("muted")
+        self.info.setWordWrap(True)
+        foot.addWidget(self.info, 1)
+        self.btn_cancel = QPushButton("Cancel")
+        self.btn_cancel.clicked.connect(self.reject)
+        self.btn_save = QPushButton("Save as file…")
+        self.btn_save.clicked.connect(self.save)
+        self.btn_copy = QPushButton("Copy to clipboard")
+        self.btn_copy.setObjectName("primary")
+        self.btn_copy.setDefault(True)
+        self.btn_copy.clicked.connect(self.copy)
+        for b in (self.btn_cancel, self.btn_save, self.btn_copy):
+            foot.addWidget(b)
+        root.addSpacing(8)
+        root.addLayout(foot)
+
+        self._copied = QTimer(self)
+        self._copied.setSingleShot(True)
+        self._copied.timeout.connect(lambda: self.btn_copy.setText("Copy to clipboard"))
+
+    def copy(self) -> None:
+        QGuiApplication.clipboard().setText(self.text)
+        self.btn_copy.setText("Copied ✓")
+        self.btn_cancel.setText("Close")
+        self.info.setText("Copied. Paste it into Fritz with Ctrl V.")
+        self._copied.start(2000)
+
+    def save(self) -> None:
+        path = save_position(self, self.text, self.name)
+        if path is not None:
+            self.saved = path
+            self.accept()
+
+
+def export_position(parent: QWidget, text: str, name: str) -> Path | None:
+    """Export PGN on a locked card: the dialog. The saved file, or None (copied, cancelled)."""
+    dlg = PositionDialog(text, name, parent)
+    dlg.exec()
+    return dlg.saved
 
 
 def _mono() -> str:

@@ -1,5 +1,6 @@
 """The main window starts on a fresh database, every screen draws, and nothing talks to the network or the coach.
-Also the desktop comforts: the palette, undo, Today's timers, the drill's hints and card feedback, backups."""
+Also the desktop comforts: the palette, undo, Today's timers, the one-try drill and puzzles with Export PGN, card
+feedback, backups."""
 from __future__ import annotations
 
 import datetime as dt
@@ -241,30 +242,238 @@ def test_today_rows_show_a_duration_and_a_timer_button(window, qtbot):
     assert con.execute("SELECT COUNT(*) FROM training_log").fetchone()[0] == 0
 
 
-def test_drill_hints_skip_undo_and_suspend(window, card):
+def _visible_text(widget) -> str:
+    """Every label and button the player can see in this widget."""
+    from PySide6.QtWidgets import QAbstractButton, QLabel
+
+    found = [*widget.findChildren(QLabel), *widget.findChildren(QAbstractButton)]
+    return " ".join(w.text() for w in found if w.isVisible())
+
+
+def test_turn_line_texts():
+    from blunderprint.ui.turn_line import NO_MOVES, last_move_text
+
+    board = chess.Board()
+    assert last_move_text(board) == NO_MOVES
+    board.push_san("e4")
+    assert last_move_text(board) == "1.e4"
+    board.push_san("e5")
+    assert last_move_text(board) == "1...e5"
+    assert last_move_text(chess.Board(board.fen())) is None  # a position without its moves: no row
+
+
+def test_drill_shows_only_whose_turn_and_the_last_move(window, card):
+    drill = window.drill
+    window.go(drill)
+    assert drill.current is not None and drill.current["key"] == ("game", *card)
+    text = _visible_text(drill)
+    assert "Black to play" in text and "2.d4" in text
+    assert drill.board.lastmove == chess.Move.from_uci("d2d4")
+    for leak in ("Hung a piece", "OpponentOne", "Nf6", "Mistake", "Hint", "Show solution", "Open the game"):
+        assert leak not in text
+    assert drill.btn_next.text() == "Skip" and not drill.btn_export.isVisible()
+
+
+def test_drill_one_wrong_move_locks_the_card(window, card, monkeypatch, tmp_path):
+    from PySide6.QtWidgets import QApplication, QFileDialog
+
+    from blunderprint import analysis, srs
+    from blunderprint.ui.board import BEST_ARROW, PLAYED_ARROW
+    from blunderprint.ui.export_dialog import PositionDialog
+
+    con = db.db()
+    drill = window.drill
+    window.go(drill)
+    tried, reply = chess.Move.from_uci("e7e6"), chess.Move.from_uci("c2c4")
+    bf5, e3 = chess.Move.from_uci("c8f5"), chess.Move.from_uci("e2e3")
+    checks = []
+
+    def check(*_args, **_kwargs):
+        checks.append(1)
+        return analysis.Attempt(ok=False, drop=20, verdict="mistake", cp_played=-300, played_pv=[tried, reply],
+                                best_pv=[bf5, e3], outcome=analysis.MISTAKE_OUTCOME,
+                                move_text="Bf5 develops the bishop.", try_text="In that line you lose a pawn: 3. c4.")
+    monkeypatch.setattr(analysis, "check_attempt", check)
+    monkeypatch.setattr(drill, "_engine", lambda: None)
+    assert [a[0] for a in drill._wrong_actions()] == ["Suspend card"]  # no category before the move
+    drill._attempt(tried)
+    assert drill.answered and not drill.board.interactive
+    assert [r[0] for r in con.execute("SELECT grade FROM drill_reviews")] == [srs.AGAIN]
+    shown = drill.result.texts()
+    assert "Mistake: 2...e6" in shown and "In that line you lose a pawn: 3. c4." in shown
+    assert "The move: 2...Bf5" in shown and "Bf5 develops the bishop." in shown  # the solution, and why
+    assert "answers" not in shown and "red arrow" not in shown and "stays hidden" not in shown
+    assert [(a.tail, a.head, a.color) for a in drill.board.arrows] == [
+        (tried.from_square, tried.to_square, PLAYED_ARROW), (bf5.from_square, bf5.to_square, BEST_ARROW)]
+    assert "Hung a piece" in shown and "In the game you played" in shown and "2...Nf6?" in shown
+    assert "Again" in shown
+    assert drill.btn_next.text() == "Next card (Space)" and drill.btn_export.isVisible()
+    assert [a[0] for a in drill._wrong_actions()] == ["Wrong category…", "Suspend card"]
+    assert drill.btn_wrong.isVisible() and not drill.turn.isVisible()
+
+    # Its line on the board, and your move's line with the toggle
+    box = drill.result.solution
+    assert box.toggle.isVisible() and box.position() == 0
+    box.step(1)
+    assert drill.board.lastmove == bf5 and drill.board.arrows == []
+    box.step(5)  # no further than the line
+    assert box.position() == 2 and not box.forward.isEnabled()
+    box.show_yours.click()  # back to the start, with both arrows
+    assert box.position() == 0 and len(drill.board.arrows) == 2
+    box.step(1)
+    assert drill.board.lastmove == tried
+    drill._attempt(bf5)  # locked: no second try
+    assert len(checks) == 1 and con.execute("SELECT COUNT(*) FROM drill_reviews").fetchone()[0] == 1
+
+    # Export PGN…: a dialog with the preview, Copy (the default) and Save as file
+    target = tmp_path / "card.pgn"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_a, **_k: (str(target), ""))
+    seen = []
+
+    def run(dlg):
+        seen.append(dlg.preview.toPlainText())
+        assert dlg.btn_copy.isDefault() and dlg.btn_save.text() == "Save as file…"
+        dlg.copy()
+        assert dlg.btn_copy.text() == "Copied ✓" and "Paste it into Fritz" in dlg.info.text()
+        dlg.save()
+        return 1
+    monkeypatch.setattr(PositionDialog, "exec", run)
+    drill.export_pgn()
+    text = target.read_text(encoding="utf-8")
+    assert seen == [text] and QApplication.clipboard().text() == text
+    assert drill.current is not None and f'[FEN "{drill.current["fen_before"]}"]' in text
+    flat = " ".join(text.split())
+    assert "2... e6 { Your try: a mistake. In that line you lose a pawn: 3. c4. }" in flat
+    assert "( 2... Bf5 { The move. Bf5 develops the bishop. } 3. e3 )" in flat
+    assert window.toast.isVisible() and window.toast.action_btn.text() == "Open"
+    assert db.get("pgn_export_dir") == str(tmp_path)
+    QApplication.clipboard().clear()
+    drill.copy_pgn()  # Ctrl C: straight to the clipboard
+    assert QApplication.clipboard().text() == text
+
+
+def test_drill_sound_move_counts_as_hard_with_an_amber_arrow(window, card, monkeypatch):
+    from blunderprint import analysis, export, srs
+    from blunderprint.ui.board import BEST_ARROW, SOUND_ARROW
+
+    con = db.db()
+    gid, ply = card
+    # 2.d4 was White's blunder (-0.2 for Black before it, +5 after); the game's 2...Nf6 kept the -0.2
+    con.execute("""INSERT INTO moves(game_id, ply, color, san, uci, fen_before, eval_before, eval_after)
+                   VALUES (?, 2, 'white', 'd4', 'd2d4', 'x', 20, -500)""", (gid,))
+    con.execute("UPDATE moves SET eval_before=-500, eval_after=20, judgement='blunder', category='Missed tactic' "
+                "WHERE game_id=? AND ply=?", (gid, ply))
+    con.commit()
+    drill = window.drill
+    window.go(drill)
+    tried, reply = chess.Move.from_uci("e7e6"), chess.Move.from_uci("c2c4")
+    bf5 = chess.Move.from_uci("c8f5")
+    note = "It gives nothing away: afterwards it's about equal (-0.1). But it lets the chance go."
+    monkeypatch.setattr(analysis, "check_attempt", lambda *_a, **_k: analysis.Attempt(
+        ok=False, drop=40, verdict="mistake", cp_played=-10, played_pv=[tried, reply], best_pv=[bf5],
+        outcome=analysis.SOUND, try_text=note))
+    monkeypatch.setattr(drill, "_engine", lambda: None)
+    drill._attempt(tried)
+    shown = drill.result.texts()
+    assert "Sound, not the best: 2...e6" in shown and note in shown
+    assert [a.color for a in drill.board.arrows] == [SOUND_ARROW, BEST_ARROW]
+    assert not drill.result.solution.toggle.isVisible()  # your line only after a mistake
+    assert [r[0] for r in con.execute("SELECT grade FROM drill_reviews")] == [srs.HARD]
+    assert "<b style='color:" in shown and ">Hard</b> · back" in shown and "until you find the move" in shown
+    assert "In the game you played <b>2...Nf6</b>: sound too, but it let the chance go." in shown
+    assert export.LET_GO == "sound, but it let the chance go."
+    assert "blunder" not in shown and "??" not in shown and "red arrow" not in shown
+
+
+def test_focus_mode_ends_with_the_session(window, card):
+    drill = window.drill
+    window.go(drill)
+    drill.start_session(3, "Train 10 min")
+    drill.focus_btn.click()
+    assert window.rail.isHidden() and drill.focus_btn.text() == "Show the menu"
+    drill.focus_btn.click()  # the button brings the menu back
+    assert not window.rail.isHidden() and drill.focus_btn.text() == "Focus mode"
+    drill.focus_btn.click()
+    drill.leave_session()  # Leave (Esc)
+    assert not window.rail.isHidden() and not window.topbar.isHidden() and drill.focus_btn.text() == "Focus mode"
+    window.toggle_focus(True)
+    window.go(window.games)  # another place
+    assert not window.rail.isHidden()
+
+
+def test_drill_skip_counts_as_missed_and_suspend_has_undo(window, card):
     from blunderprint import srs
 
     con = db.db()
     drill = window.drill
     window.go(drill)
-    assert drill.current is not None and drill.current["key"] == ("game", *card)
-    for _ in range(3):
-        drill.hint()
-    assert "Hint 3 of 3" in drill.feedback.text()
-    assert set(drill.board.marks) == {chess.C8, chess.F5}
-    assert not drill.btn_hint.isEnabled()
-    drill._next()  # a skip counts as Again
+    drill._next()  # Skip counts as Again
     assert [r[0] for r in con.execute("SELECT grade FROM drill_reviews")] == [srs.AGAIN]
-    assert drill.current is None
-    window.undo()
-    assert con.execute("SELECT COUNT(*) FROM drill_reviews").fetchone()[0] == 0
+    assert drill.current is None and "No cards due" in drill.prompt.text()
+    con.execute("DELETE FROM drill_reviews")
+    con.execute("UPDATE drill SET due=?", (db.today(),))
+    con.commit()
+    drill.answered = True
+    drill.current = None
+    drill.refresh()
     assert drill.current is not None and not drill.answered
-    assert con.execute("SELECT due FROM drill").fetchone()[0] == db.today()
     drill._take_out("suspended")
     assert con.execute("SELECT suspended FROM drill").fetchone()[0] == "suspended"
     assert drill.current is None
     window.undo()
     assert con.execute("SELECT suspended FROM drill").fetchone()[0] is None
+
+
+def test_puzzles_one_wrong_move_locks_the_puzzle(window):
+    from blunderprint import puzzles
+
+    con = db.db()
+    tab = window.puzzles
+    window.go(tab)
+    first = {"id": "abc12", "fen": "6k1/5ppp/8/8/8/8/5PPP/R2R2K1 w - - 0 1", "moves": "a1a8", "setup": False,
+             "rating": 1450, "themes": "backRankMate mateIn1 short", "url": "https://lichess.org/training/abc12"}
+    second = {**first, "id": "def34"}
+    for p in (first, second):
+        puzzles.store(con, p)
+    tab.session = puzzles.Session(themes=["backRankMate"], count=2, title="Themed puzzles")
+    tab.queue = [(first, "backRankMate"), (second, "backRankMate")]
+    tab._next_puzzle()
+    theme_name = puzzles.category(first["themes"], "backRankMate")
+    text = _visible_text(tab)
+    assert "White to play" in text and theme_name not in text and "Show solution" not in text
+    assert tab.session_label.text() == "Themed puzzles · puzzle 1 of 2 · 0 solved"
+    assert tab.btn_skip.isVisible() and not tab.btn_next.isVisible() and not tab.setup_card.isVisible()
+
+    tab.board.moveMade.emit(chess.Move.from_uci("g1f1"))  # wrong: ends the puzzle at once
+    assert tab.answered and not tab.board.interactive
+    shown = tab.result.texts()
+    assert "Missed: 1.Kf1" in shown and theme_name in shown and "Puzzle rating 1450" in shown
+    assert "The solution: 1.Ra8#" in shown and "checkmate" in shown  # shown after the miss, with why
+    assert [a.color for a in tab.board.arrows] == ["red", "green"]
+    assert tab.btn_next.isVisible() and tab.btn_export.isVisible() and not tab.btn_skip.isVisible()
+    pgn = " ".join(tab._pgn()[0].split())
+    assert pgn.count("Kf1") == 1 and "( 1. Ra8# { The solution." in pgn
+    tab.result.solution.step(1)
+    assert tab.board.board.is_checkmate()
+    tab.board.moveMade.emit(chess.Move.from_uci("a1a8"))  # locked
+    assert con.execute("SELECT COUNT(*) FROM puzzle_attempts").fetchone()[0] == 1
+
+    tab._next_clicked()
+    assert not tab.answered and tab.btn_skip.isVisible()
+    tab.skip()  # counts as missed, and shows the solution
+    assert [r[0] for r in con.execute("SELECT win FROM puzzle_attempts ORDER BY id")] == [0, 0]
+    assert tab.answered and "Skipped" in tab.result.texts() and "The solution: 1.Ra8#" in tab.result.texts()
+    assert tab.btn_next.text() == "Finish session (Enter)"
+    tab._next_clicked()  # it was the last puzzle, so the session ends
+    assert tab.session is None and tab.progress.text() == "Session done" and tab.setup_card.isVisible()
+
+
+def test_toast_offers_open(window):
+    opened = []
+    window.toast.show_message("Saved card.pgn", action=("Open", lambda: opened.append(1)))
+    assert window.toast.action_btn.isVisible() and not window.toast.undo_btn.isVisible()
+    window.toast.action_btn.click()
+    assert opened == [1] and not window.toast.isVisible()
 
 
 def test_training_session_ends_when_no_cards_are_due(window):

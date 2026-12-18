@@ -10,8 +10,8 @@ import time
 import traceback
 from collections.abc import Callable
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
@@ -145,6 +145,7 @@ class MainWindow(QMainWindow):
         self.puzzles.openSettings.connect(lambda: self.go(self.settings))
         self.puzzles.dataChanged.connect(self._soon_refresh)
         self.puzzles.sessionClosed.connect(self._puzzle_session_closed)
+        self.puzzles.notice.connect(self._toast_file)
         self.coach.openSettings.connect(lambda: self.go(self.settings))
         self.coach.dataChanged.connect(self._soon_refresh)
         self.coach.reviewWritten.connect(self._review_written)
@@ -153,12 +154,12 @@ class MainWindow(QMainWindow):
         self.games.dataChanged.connect(self._soon_refresh)
         self.games.undoable.connect(self.offer_undo)
         self.games.notice.connect(lambda text: self.toast.show_message(text, seconds=6))
-        self.drill.openGame.connect(self.games.open_game)
         self.drill.dataChanged.connect(self._soon_refresh)
-        self.drill.askCoach.connect(self._ask_coach)
         self.drill.undoable.connect(self.offer_undo)
+        self.drill.notice.connect(self._toast_file)
         self.drill.sessionEnded.connect(self._drill_session_ended)
-        self.drill.focusRequested.connect(lambda: self.toggle_focus(True))
+        self.drill.focusRequested.connect(lambda: self.toggle_focus())
+        self.puzzles.focusRequested.connect(lambda: self.toggle_focus())
         self.progress_tab.openGame.connect(self.games.open_game)
         self.plan.dataChanged.connect(self._soon_refresh)
         self.plan.askCoach.connect(self._ask_coach)
@@ -243,6 +244,8 @@ class MainWindow(QMainWindow):
         elif self.progress_tabs.indexOf(w) >= 0:
             self.progress_tabs.setCurrentWidget(w)
         key = self.place_of(w)
+        if key != "train":
+            self.toggle_focus(False)
         self.stack.setCurrentWidget(self.places[key])
         self.rail.select(key)
         self._refresh_current()
@@ -272,12 +275,24 @@ class MainWindow(QMainWindow):
             self.coach.input.setFocus()
 
     def toggle_focus(self, on: bool | None = None) -> None:
-        """Focus mode: only the screen, without the rail and the top bar."""
-        self._focus = not self._focus if on is None else on
-        self.rail.setVisible(not self._focus)
-        self.topbar.setVisible(not self._focus)
-        if self._focus:
+        """Focus mode: only the screen, without the rail and the top bar. It ends with the training session, when
+        you go to another place, or with Ctrl . or the session bar's Show the menu."""
+        on = not self._focus if on is None else on
+        if on == self._focus:
+            return
+        self._focus = on
+        self.rail.setVisible(not on)
+        self.topbar.setVisible(not on)
+        self.drill.set_focus(on)
+        self.puzzles.set_focus(on)
+        if on:
             self.toast.show_message("Focus mode. Ctrl . brings the menu back.", seconds=4)
+
+    def _focus_after_session(self) -> None:
+        """Focus mode ends with the session, unless another has just taken its place (Train 10 min: the puzzles
+        after the cards)."""
+        if self.drill.train is None and self.puzzles.session is None:
+            self.toggle_focus(False)
 
     # ------------------------------------------------------------------ keyboard, palette, undo
     def show_keys(self) -> None:
@@ -403,12 +418,11 @@ class MainWindow(QMainWindow):
             self._train_puzzles()
 
     def _drill_session_ended(self, finished: bool) -> None:
-        if self._train is None:
-            return
-        if finished:
+        if self._train is not None and finished:
             self._train_puzzles()
         else:
             self._train = None
+        self._focus_after_session()
 
     def _train_puzzles(self) -> None:
         themes, why = puzzles.focus_themes(db.db())
@@ -421,6 +435,8 @@ class MainWindow(QMainWindow):
             minutes = round((time.monotonic() - self._train["started"]) / 60)
             self._train = None
             self.toast.show_message(f"Training done: about {max(1, minutes)} min. See you tomorrow.", seconds=8)
+        # later: starting a session closes the one before it first, and the new one is set only after that
+        QTimer.singleShot(0, self._focus_after_session)
 
     def drill_category(self, category: str) -> None:
         self.go(self.drill)
@@ -472,6 +488,13 @@ class MainWindow(QMainWindow):
         self.status.setText(text)
         if not self.isActiveWindow():
             QApplication.alert(self, 0)
+
+    def _toast_file(self, text: str, path: str = "") -> None:
+        """A toast; with a saved file, Open starts the program Windows opens it with (Fritz for a .pgn, say)."""
+        if not path:
+            self.toast.show_message(text, seconds=6)
+            return
+        self.toast.show_message(text, action=("Open", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(path))))
 
     # ------------------------------------------------------------------ refresh
     def _refresh_current(self) -> None:

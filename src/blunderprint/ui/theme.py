@@ -20,12 +20,18 @@ ACCENT_SOFT = "#1b2b40"
 ACCENT_LINE = "#24456b"
 ACCENT_DEEP = "#13202f"
 GOOD_SOFT = "#173a22"
+CRITICAL_SOFT = "#3d1a1a"   # the panel of a missed card
+CRITICAL_TEXT = "#ff8d8d"   # red text on dark surfaces (on CRITICAL_SOFT too)
+CRITICAL_LINE = "#6b3a3a"
+LAST_MOVE = ("#cdd26a", "#aaa23b")  # the board's last-move squares, light and dark (board.py)
 
 SERIES = ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef", "#eb6263"]
 
 GOOD = "#0aac23"
 GOOD_TEXT = "#53c556"
 WARNING = "#fbb315"
+WARNING_SOFT = "#3a2f12"   # the panel of a sound move that isn't the best
+WARNING_LINE = "#6b5418"
 SERIOUS = "#f18a59"
 CRITICAL = "#dc3c3d"
 

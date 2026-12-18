@@ -27,15 +27,44 @@ All notable changes to Blunderprint are listed here. The format follows
 - The Games list has *From* and *Clock* columns, and a *Show* menu for all games, the games that count or the
   others. Games that don't count are dimmed, with the reason in *Status*. Progress says above its charts which
   games it counts.
+- *Export PGN…* on a locked Drill card or puzzle shows the position's PGN: the card's category, your move with
+  what it costs, and the move it wanted as a variation with its reason. *Copy to clipboard* (the default) pastes
+  into Fritz or any other chess program with Ctrl V; *Save as file…* saves it, and the toast after saving has
+  *Open*. Ctrl C copies it without the dialog.
+- A locked drill card shows the move it wanted: a green arrow beside your move's arrow, why it works (what it
+  wins, the threat it stops, or that it's a quiet move), and its line to play through on the board with ‹ › or
+  ← →. After a mistake, *Your move* plays your move's line instead.
+- Puzzles show the solution after a miss or *Skip*, with a green arrow, its point and the puzzle's line.
 
 ### Changed
 
+- Drill and Puzzles give no hints. Before your move the panel says only whose turn it is ("White to play") and the
+  last move, which the board shows too, drill cards included. No category, theme, opponent or game move, until
+  the card locks.
+- One try, three outcomes. *Solved* (Good): the move, or one about as good that loses nothing the move keeps.
+  *Sound, not the best* (Hard): your move gives nothing away but lets the chance go, so the card comes back sooner
+  until you find the move. *Mistake* (Again): your move loses material or leaves you clearly worse than before the
+  chance came. In a puzzle the first wrong move, or *Skip*, misses it. Then the card locks with its category and
+  only *Next* and *Export PGN…*. *Hint*, *Show solution*, *Open the game*, *Ask the coach why*, *Too easy*, *Felt
+  hard* and undoing an answer are gone, and so are *Show solution* and *Open on Lichess* in Puzzles.
+- The board in Drill and Puzzles is bigger: the side column has a fixed width and the board takes the rest. While
+  you play puzzles, the setup card folds into a bar with *End session*.
+- A locked drill card says what your move costs in your move's own line ("In that line you lose a pawn"), not
+  "the opponent answers…: it takes your…". A game move that only let the chance go is no longer called a blunder:
+  "In the game you played 9.Re1: sound, but it let the chance go."
+- *Wrong card? ▾* is one menu with *Not a human move*, *Wrong category…* (once the card is locked) and *Suspend
+  card*. *Skip* in Puzzles locks the puzzle and shows the solution, instead of going straight to the next one.
 - *Games (PGN)* in Settings and *Export games as PGN* in Ctrl K open the export dialog. Its defaults give the same
   file as before. Each move's comment is now one `{ }`, evaluation first, the way Lichess writes it.
 - One *Sync games* button (and Ctrl K command) syncs every source that's on, in place of *Sync chess.com* and
   *Sync Lichess*.
 - New games are analysed automatically only when they count; the others when you ask (right-click, *Analyse
   again*). *Analyse new games* and *Re-analyse* in Settings work on the games that count.
+
+### Fixed
+
+- Focus mode ends with the training session (Leave, Finish, End session), and when you go to another place. The
+  session bar's *Focus mode* button turns into *Show the menu* while it's on, in Drill and in Puzzles.
 
 ## [1.1.0] - 2026-12-16
 

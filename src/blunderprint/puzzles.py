@@ -15,6 +15,21 @@ import chess
 
 from . import db, lichess, plan, srs, stats
 
+# Lichess tags that say how long a puzzle is, where in the game or how big the win, not what it's about
+NOT_A_THEME = {"short", "long", "veryLong", "oneMove", "opening", "middlegame", "endgame", "advantage", "crushing",
+               "equality", "master", "masterVsMaster", "superGM", "mix"}
+
+
+def category(themes: str | None, angle: str | None = None) -> str:
+    """What a puzzle is about, for its locked card: the theme it was fetched for, else its first tactical theme."""
+    if angle and angle not in NOT_A_THEME:
+        return lichess.theme_name(angle)
+    for t in (themes or "").split():
+        if t not in NOT_A_THEME:
+            return lichess.theme_name(t)
+    return ""
+
+
 # ---------------------------------------------------------------------------------------------- solving
 
 class Solver:

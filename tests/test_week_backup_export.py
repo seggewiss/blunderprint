@@ -221,6 +221,91 @@ def test_export_file_names_and_order(con: sqlite3.Connection):
     assert export.unanalysed(con, [trap, first]) == 1
 
 
+def _card(con: sqlite3.Connection) -> tuple[int, chess.Board]:
+    """A drill card: Black to move after 1. Nf3 d5 2. d4, where the game went 2...Nf6 (a mistake) and 2...Bf5 was
+    better."""
+    gid = pgnio.import_text(con, PGN, ["TestPlayer"])[0][0]
+    board = chess.Board()
+    for san in ("Nf3", "d5", "d4"):
+        board.push_san(san)
+    con.execute("""INSERT INTO moves(game_id, ply, color, san, uci, fen_before, best_uci, best_san, best_line,
+                                     judgement, category)
+                   VALUES (?, 3, 'black', 'Nf6', 'g8f6', ?, 'c8f5', 'Bf5', '2... Bf5 3. c4', 'mistake', 'Hung a piece')""",
+                (gid, board.fen()))
+    con.commit()
+    return gid, board
+
+
+def test_a_locked_drill_card_as_pgn_opens_at_its_position(con: sqlite3.Connection):
+    gid, board = _card(con)
+    bf5 = [board.parse_san("Bf5"), chess.Move.from_uci("c2c4")]
+    text = export.game_card_pgn(con, gid, 3, [chess.Move.from_uci("e7e6")], "mistake",
+                                "In that line you lose a pawn (-1.0): 3. c4.", bf5, "Bf5 develops the bishop.")
+    game = chess.pgn.read_game(io.StringIO(text))
+    assert game is not None and not game.errors
+    assert game.headers["FEN"] == board.fen() and game.headers["SetUp"] == "1"
+    assert game.headers["White"] == "OpponentOne" and game.headers["Date"] == "2026.12.10"
+    assert game.board().turn == chess.BLACK
+    assert [m.uci() for m in game.mainline_moves()] == ["e7e6"]
+    assert game.comments == ["Hung a piece. In the game you played 2...Nf6? (mistake)."]
+    assert game.end().comments == ["Your try: a mistake. In that line you lose a pawn (-1.0): 3. c4."]
+    # The card's move as a variation, with its reason, since the locked card shows it
+    move = game.variations[1]
+    assert move.move == bf5[0] and move.comments == ["The move. Bf5 develops the bishop."]
+    assert [move.move, *(n.move for n in move.mainline())] == bf5
+    assert export.game_card_file_name(con, gid, 3) == "2026-12-10 OpponentOne vs TestPlayer, move 2.pgn"
+
+
+def test_a_drill_card_solved_with_the_move_goes_on_with_its_line(con: sqlite3.Connection):
+    gid, board = _card(con)
+    bf5 = [board.parse_san("Bf5"), chess.Move.from_uci("c2c4"), chess.Move.from_uci("e7e6")]
+    game = chess.pgn.read_game(io.StringIO(export.game_card_pgn(con, gid, 3, bf5[:1], "solved", "", bf5, "Why.")))
+    assert game is not None
+    assert list(game.mainline_moves()) == bf5 and len(game.variations) == 1
+    assert game.variations[0].comments == ["Your try: solved. Why."]
+
+
+def test_a_game_move_that_only_let_the_chance_go_is_no_blunder_in_the_pgn(con: sqlite3.Connection):
+    gid, _board = _card(con)
+    # 2.d4 was White's blunder (-0.2 for Black before it, +5 after it); 2...Nf6 kept the -0.2: it only let it go
+    con.execute("""INSERT INTO moves(game_id, ply, color, san, uci, fen_before, eval_before, eval_after)
+                   VALUES (?, 2, 'white', 'd4', 'd2d4', 'x', 20, -500)""", (gid,))
+    con.execute("UPDATE moves SET eval_before=-500, eval_after=20, judgement='blunder', category='Missed tactic' "
+                "WHERE game_id=? AND ply=3", (gid,))
+    con.commit()
+    game = chess.pgn.read_game(io.StringIO(export.game_card_pgn(con, gid, 3, [chess.Move.from_uci("e7e6")], "sound")))
+    assert game is not None
+    assert game.comments == [f"Missed tactic. In the game you played 2...Nf6: {export.LET_GO}"]
+    assert game.end().comments == ["Your try: sound, not the best."]
+
+
+def test_a_puzzle_as_pgn_has_your_line_and_its_theme():
+    start = chess.Board("6k1/5ppp/8/8/8/8/5PPP/R2R2K1 w - - 0 1")
+    text = export.puzzle_pgn(start, [chess.Move.from_uci("d1d8")], "solved", "abc12",
+                             "https://lichess.org/training/abc12", 1450, "Back rank mate", today=dt.date(2026, 12, 18))
+    game = chess.pgn.read_game(io.StringIO(text))
+    assert game is not None
+    assert game.headers["FEN"] == start.fen() and game.headers["Event"] == "Lichess puzzle abc12"
+    assert game.headers["Site"] == "https://lichess.org/training/abc12" and game.headers["Date"] == "2026.12.18"
+    assert game.comments == ["Back rank mate. Puzzle rating 1450."]
+    assert [m.uci() for m in game.mainline_moves()] == ["d1d8"]
+    assert export.puzzle_file_name("abc/12") == "Lichess puzzle abc12.pgn"
+    assert export.move_label(start, chess.Move.from_uci("d1d8")) == "1.Rd8#"
+
+
+def test_a_missed_puzzle_as_pgn_has_the_solution_where_you_went_wrong():
+    start = chess.Board("6k1/5ppp/8/8/8/8/5PPP/R2R2K1 w - - 0 1")
+    kf1, rd8 = chess.Move.from_uci("g1f1"), chess.Move.from_uci("d1d8")
+    game = chess.pgn.read_game(io.StringIO(export.puzzle_pgn(start, [kf1], "missed", "abc12", solution=[rd8],
+                                                             solution_at=0, solution_text="Rd8 is checkmate.")))
+    assert game is not None
+    assert list(game.mainline_moves()) == [kf1] and game.end().comments == ["Your try: missed."]
+    assert game.variations[1].move == rd8 and game.variations[1].comments == ["The solution. Rd8 is checkmate."]
+    # Skipped before a move: the solution is the main line
+    game = chess.pgn.read_game(io.StringIO(export.puzzle_pgn(start, [], "skipped", "abc12", solution=[rd8])))
+    assert game is not None and list(game.mainline_moves()) == [rd8] and "Skipped." in game.comments[0]
+
+
 def test_export_choices_are_remembered(con: sqlite3.Connection):
     assert export.load_options() == export.PgnOptions()
     export.save_options(export.PgnOptions(evals=True, clocks=False))

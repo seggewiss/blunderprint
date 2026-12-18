@@ -256,11 +256,11 @@ def regrade(con: sqlite3.Connection, review_id: int, grade: int) -> Review | Non
                   at=dt.datetime.fromisoformat(r["at"]), auto=False)
 
 
-def grade_for(first_try: bool, hints: int, gave_up: bool) -> int:
-    """The automatic grade: right first try Good, right after a hint Hard, wrong or shown the answer Again."""
-    if gave_up or not first_try:
-        return AGAIN
-    return HARD if hints else GOOD
+def grade_for(outcome: str) -> int:
+    """The automatic grade of one try (analysis.SOLVED / SOUND / MISTAKE_OUTCOME): solved counts as Good; a sound
+    move that isn't the best as Hard, so the card comes back until you find the move; a mistake, a missed puzzle or
+    Skip as Again."""
+    return {"solved": GOOD, "sound": HARD}.get(outcome, AGAIN)
 
 
 def log_session(con: sqlite3.Connection, cards: int, solved: int, minutes: float, title: str = "Drill") -> str:

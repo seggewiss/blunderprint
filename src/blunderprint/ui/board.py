@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QMenu, QSizePolicy, QWidget
 BEST_ARROW = "green"
 PLAYED_ARROW = "red"
 INFO_ARROW = "blue"
+SOUND_ARROW = "yellow"  # a move that gives nothing away but isn't the best
 
 COLORS = {
     "square light": "#f0d9b5",
@@ -23,6 +24,7 @@ COLORS = {
     "arrow green": "#0aac23d0",
     "arrow red": "#dc3c3dc0",
     "arrow blue": "#338cedb0",
+    "arrow yellow": "#e0a020c8",
 }
 
 

@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 
 import chess
 
-from .analysis import MATE, NAME, VAL, material_name, score_text, win_pct
+from .analysis import ABOUT_EQUAL, MATE, NAME, VAL, material_name, score_text, win_pct
 
 PLURAL = {chess.PAWN: "pawns", chess.KNIGHT: "knights", chess.BISHOP: "bishops", chess.ROOK: "rooks",
           chess.QUEEN: "queens"}
@@ -213,7 +213,8 @@ def sentence(board: chess.Board, move: chess.Move, me: chess.Color) -> str:
 
 
 # Winning chances: 75 % is about +3 (a piece up), 58 % about +0.9
-STANDINGS = [(75, "winning"), (58, "better"), (42, "about equal"), (25, "worse"), (0, "losing")]
+STANDINGS = [(75, "winning"), (ABOUT_EQUAL[1], "better"), (ABOUT_EQUAL[0], "about equal"), (25, "worse"),
+             (0, "losing")]
 
 
 def standing(cp: int, past: bool = False, still: bool = False) -> str:
@@ -311,10 +312,33 @@ def counted(board: chess.Board, line: list[chess.Move], cp: int) -> tuple[str, i
     return story, net
 
 
-def outcome(board: chess.Board, line: list[chess.Move], cp: int, before: int | None = None) -> str:
+def settled(board: chess.Board, line: list[chess.Move], most: int = 6) -> list[chess.Move]:
+    """The start of a line up to its last capture or check within `most` moves: where its material story is told
+    ('exd5 Bxg6 hxg6', not the quiet moves after it). Empty when the line has neither."""
+    b = board.copy(stack=False)
+    end = 0
+    for i, move in enumerate(line[:most]):
+        if not b.is_legal(move):
+            break
+        if b.is_capture(move) or b.gives_check(move):
+            end = i + 1
+        b.push(move)
+    return line[:end]
+
+
+def outcome(board: chess.Board, line: list[chess.Move], cp: int, before: int | None = None, show: str = "all") -> str:
     """'In that line you lose a bishop (-8.8): 8. f3 Qxe3+ ...', "Afterwards you're still worse (-1.9): ...",
-    'You get mated in 1: 3... d6 4. Qxf7#.' before: the score before the move, to say 'still'."""
-    shown = f": {board.variation_san(line[:8])}." if line else "."
+    'You get mated in 1: 3... d6 4. Qxf7#.' before: the score before the move, to say 'still'. show: 'all' (the line's
+    first 8 moves), 'replies' (the answers to the line's first move, until the captures stop) or 'none'."""
+    if show == "all":
+        shown = f": {board.variation_san(line[:8])}." if line else "."
+    elif show == "replies" and line and board.is_legal(line[0]):
+        after = board.copy(stack=False)
+        after.push(line[0])
+        replies = settled(after, line[1:])
+        shown = f": {after.variation_san(replies)}." if replies else "."
+    else:
+        shown = "."
     if cp >= MATE - 1000:
         return f"You have a forced {score_text(cp)}{shown}"
     if cp <= -(MATE - 1000):
@@ -485,6 +509,85 @@ def why_better(board: chess.Board, best_line: list[chess.Move], best_cp: int, pl
         text += f" After {board.san(played_line[0])} instead: " + (reply + " " if reply else "") \
             + outcome(board, played_line, played_cp, before)
     return text
+
+
+# ---------------------------------------------------------------------- a locked drill card: the move, and your try
+
+def label(board: chess.Board, move: chess.Move) -> str:
+    """'9.Nb5' or '14...Qc7': the move with its number, from the position before it."""
+    return f"{board.fullmove_number}{'.' if board.turn == chess.WHITE else '...'}{board.san(move)}"
+
+
+def threat_text(board: chess.Board, line: list[chess.Move],
+                threat: tuple[chess.Board, list[chess.Move], int] | None) -> str:
+    """"White's threat 15. Bxc6 Bxc6 16. Nxe5, which wins White a knight and a pawn for a bishop": what the opponent
+    would win if it were their turn (analysis.threat: the engine's best line for them), when the move's own line
+    (`line`, from `board`) loses none of it. '' otherwise, and for a mate threat (describe names that one)."""
+    if threat is None or not line:
+        return ""
+    tb, tline, _tcp = threat
+    opp = tb.turn
+    story, net = material(tb, tline, opp)
+    if net <= 0 or net >= MATE or not story.startswith("you win "):
+        return ""
+    if material(board, line, board.turn)[1] < 0:  # the move doesn't stop it
+        return ""
+    shown = settled(tb, tline) or tline[:1]
+    return (f"{side(opp)}'s threat {tb.variation_san(shown)}, which wins {side(opp)} "
+            f"{story.removeprefix('you win ')}")
+
+
+def move_reason(board: chess.Board, line: list[chess.Move], cp: int, before: int | None = None,
+                threat: tuple[chess.Board, list[chess.Move], int] | None = None) -> str:
+    """Why the card's move is the one, for the locked card: its point and what its line does ('Nb5 threatens mate
+    with Nd6#. In that line you win a knight for a pawn (+8.2).'); without a point of its own, the threat it stops
+    ('Qc7 stops White's threat ..., which wins White a knight ... Afterwards you're still worse (-2.0).'); else that
+    there's no tactic. line starts with the move, cp is its score (mover's view), threat as analysis.threat gives it.
+    The line itself is shown apart, so it isn't in the text."""
+    if not line or not board.is_legal(line[0]):
+        return ""
+    after = outcome(board, line, cp, before, show="none")
+    point = sentence(board, line[0], board.turn)
+    if point:
+        return _cap(f"{point}. {after}")
+    stops = threat_text(board, line, threat)
+    if stops:
+        return f"{board.san(line[0])} stops {stops}. {after}"
+    return f"There's no tactic here: {board.san(line[0])} is a quiet move. {after}"
+
+
+def puzzle_reason(board: chess.Board, line: list[chess.Move]) -> str:
+    """Why a puzzle's solution works: its point, and what the puzzle's line wins ('Qg5 attacks White's undefended
+    knight on e5 ... In the puzzle's line you checkmate.'). line: the puzzle's moves from `board`, the solution
+    first."""
+    if not line or not board.is_legal(line[0]):
+        return ""
+    point = sentence(board, line[0], board.turn)
+    story, _net = material(board, line, board.turn)
+    if story == "you checkmate" and "checkmate" in point:  # 'Ra8# is checkmate' says it already
+        story = ""
+    text = " ".join(p for p in (point + "." if point else "", f"In the puzzle's line {story}." if story else "") if p)
+    return _cap(text) if text else "It's the puzzle's line: play it through on the board."
+
+
+def try_reason(board: chess.Board, line: list[chess.Move], cp: int, kind: str, before: int | None = None,
+               game_move: bool = False, best: chess.Move | None = None) -> str:
+    """What the player's move costs, for the locked card. kind: analysis.SOLVED / SOUND / MISTAKE_OUTCOME.
+    Sound: 'It gives nothing away: afterwards it's about equal (+0.1). But it lets the chance go.' Mistake: what it
+    loses and the answers that win it ('In that line you lose a knight for a pawn (-1.1): 9... exd5 10. Bxg6 hxg6.').
+    Solved with another move than the card's (best): 'About as good as 9.Nb5: ...'. Never the opponent's answer as a
+    sentence of its own: it's in the line."""
+    if not line:
+        return ""
+    then = f"afterwards {standing(cp)} ({score_text(cp)})"
+    game = "That's your game move. " if game_move else ""
+    if kind == "solved":
+        if best is None or best == line[0] or not board.is_legal(best):
+            return ""
+        return f"About as good as {label(board, best)}: {then}."
+    if kind == "sound":
+        return f"{game}It gives nothing away: {then}. But it lets the chance go."
+    return game + outcome(board, line, cp, before, show="replies")
 
 
 def hint(board: chess.Board, best_line: list[chess.Move], best_cp: int, played_line: list[chess.Move],

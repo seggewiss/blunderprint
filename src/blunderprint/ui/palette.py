@@ -215,11 +215,10 @@ KEYMAP: list[tuple[str, list[tuple[str, str]]]] = [
         ("This keyboard map", "? or F1"),
     ]),
     ("In a drill", [
-        ("Next card", "Space"),
-        ("Next hint", "H"),
+        ("Next card, once the card is locked", "Space"),
+        ("Play the move's line through, once locked", "← →"),
         ("Flip the board", "F"),
-        ("Open the card's game", "G"),
-        ("Undo your last answer", "Z"),
+        ("Copy the locked position as PGN", "Ctrl C"),
         ("Leave the training session", "Esc"),
     ]),
     ("In a game", [
@@ -229,7 +228,9 @@ KEYMAP: list[tuple[str, list[tuple[str, str]]]] = [
         ("Export the game as PGN", "Ctrl S"),
     ]),
     ("Puzzles", [
-        ("Next puzzle", "Enter"),
+        ("Next puzzle, once the puzzle is locked", "Enter"),
+        ("Play the solution through, after a miss", "← →"),
+        ("Copy the locked position as PGN", "Ctrl C"),
     ]),
     ("In the plan", [
         ("Add a task", "Ctrl N"),

@@ -14,7 +14,7 @@ import chess
 import chess.engine
 import chess.pgn
 
-from . import db
+from . import analysis, db
 from .analysis import MATE
 
 NAG = {"inaccuracy": chess.pgn.NAG_DUBIOUS_MOVE, "mistake": chess.pgn.NAG_MISTAKE,
@@ -167,11 +167,145 @@ def file_name(con: sqlite3.Connection, ids: list[int], today: dt.date | None = N
     if len(ids) == 1:
         g = con.execute("SELECT date, white, black FROM games WHERE id=?", (ids[0],)).fetchone()
         if g is not None:
-            name = f"{g['date'] or ''} {g['white'] or '?'} vs {g['black'] or '?'}"
-            name = " ".join(_NOT_IN_NAMES.sub("", name).split())[:120].rstrip(". ")
+            name = _clean_name(f"{g['date'] or ''} {g['white'] or '?'} vs {g['black'] or '?'}")
             if name:
                 return name + ".pgn"
     return f"Blunderprint {len(ids)} game{'s' if len(ids) != 1 else ''} {(today or dt.date.today()).isoformat()}.pgn"
+
+
+def _clean_name(name: str) -> str:
+    return " ".join(_NOT_IN_NAMES.sub("", name).split())[:120].rstrip(". ")
+
+
+# ---------------------------------------------------------------------- one position, from the Drill or Puzzles
+
+# Your try's outcome (analysis.SOLVED / SOUND / MISTAKE_OUTCOME; a puzzle is solved or missed)
+TRIED = {"solved": "Your try: solved.", "sound": "Your try: sound, not the best.", "mistake": "Your try: a mistake.",
+         "missed": "Your try: missed.", "skipped": "Skipped."}
+LET_GO = "sound, but it let the chance go."  # a game move that only missed the chance (analysis.let_go)
+
+
+def move_label(board: chess.Board, move: chess.Move) -> str:
+    """'14.Ned2' or '13...f5': the move in SAN with its number, from the position before it."""
+    return f"{board.fullmove_number}{'.' if board.turn == chess.WHITE else '...'}{board.san(move)}"
+
+
+def _add_moves(node: chess.pgn.GameNode, moves: list[chess.Move]) -> list[chess.pgn.GameNode]:
+    """These moves from `node`, as its main line when it has none yet, up to the first one that isn't legal; the new
+    nodes."""
+    out = []
+    for move in moves:
+        if not node.board().is_legal(move):
+            break
+        node = node.add_variation(move)
+        out.append(node)
+    return out
+
+
+def position_pgn(start: chess.Board, moves: list[chess.Move], headers: dict[str, str], before: str = "",
+                 after: str = "", then: list[chess.Move] | None = None, alt: list[chess.Move] | None = None,
+                 alt_at: int = 0, alt_comment: str = "") -> str:
+    """A position as PGN that starts there (SetUp and FEN), so a chess program such as Fritz opens it at that
+    position with the right side to move, then these moves. `before` is the comment ahead of the first move, `after`
+    the one after the last of `moves`; `then` goes on after them without comments. `alt` is another line from the
+    position after `alt_at` of the moves, as a variation (as the main line when nothing follows there), with
+    `alt_comment` after its first move."""
+    game = chess.pgn.Game()
+    for key, value in headers.items():
+        if value:
+            game.headers[key] = value
+    game.setup(start.fen())
+    game.headers["Annotator"] = "Blunderprint"
+    if before:
+        game.comments = [before]
+    nodes: list[chess.pgn.GameNode] = [game, *_add_moves(game, moves)]
+    if after:
+        nodes[-1].comments = [*nodes[-1].comments, after]
+    if then:
+        _add_moves(nodes[-1], then)
+    if alt:
+        parent = nodes[max(0, min(alt_at, len(nodes) - 1))]
+        if not parent.has_variation(alt[0]):
+            added = _add_moves(parent, alt)
+            if added and alt_comment:
+                added[0].comments = [alt_comment]
+    exporter = chess.pgn.StringExporter(headers=True, variations=True, comments=True)
+    return game.accept(exporter) + "\n"
+
+
+def _pgn_date(iso: str | None) -> str:
+    return iso.replace("-", ".") if iso and len(iso) == 10 else "????.??.??"
+
+
+def _sentence(*parts: str) -> str:
+    return " ".join(p for p in parts if p)
+
+
+def game_card_pgn(con: sqlite3.Connection, game_id: int, ply: int, tried: list[chess.Move], outcome: str,
+                  try_text: str = "", solution: list[chess.Move] | None = None, solution_text: str = "") -> str:
+    """A drill card from one of your games, opening at the card's position: what the locked card shows (the category
+    and your game move) as the comment before your try, your try with its outcome and what it costs, and the card's
+    move with its line and reason as a variation (or as the rest of the line when your try was the move).
+    outcome: analysis.SOLVED / SOUND / MISTAKE_OUTCOME."""
+    g = con.execute("SELECT * FROM games WHERE id=?", (game_id,)).fetchone()
+    m = con.execute("SELECT * FROM moves WHERE game_id=? AND ply=?", (game_id, ply)).fetchone()
+    if g is None or m is None:
+        return ""
+    start = chess.Board(m["fen_before"])
+    bits = []
+    category = m["user_category"] or m["category"]
+    if category:
+        bits.append(f"{category}.")
+    try:
+        played = move_label(start, chess.Move.from_uci(m["uci"]))
+        prev = con.execute("SELECT eval_before FROM moves WHERE game_id=? AND ply=?", (game_id, ply - 1)).fetchone()
+        if analysis.let_go(category, start.turn, m["eval_before"], m["eval_after"], prev[0] if prev else None):
+            bits.append(f"In the game you played {played}: {LET_GO}")
+        else:
+            judgement = (m["judgement"] or "").lower()
+            mark = {"inaccuracy": "?!", "mistake": "?", "blunder": "??"}.get(judgement, "")
+            bits.append(f"In the game you played {played}{mark}" + (f" ({judgement})." if judgement else "."))
+    except (ValueError, AssertionError):
+        pass
+    headers = {"Event": "Blunderprint drill", "Site": g["url"] or "", "Date": _pgn_date(g["date"]),
+               "White": g["white"] or "?", "Black": g["black"] or "?", "Result": "*"}
+    after = _sentence(TRIED.get(outcome, TRIED["missed"]), try_text)
+    if solution and tried and tried[0] == solution[0]:  # your try was the move: its line goes on from it
+        return position_pgn(start, tried[:1], headers, " ".join(bits), _sentence(after, solution_text),
+                            then=solution[1:])
+    return position_pgn(start, tried, headers, " ".join(bits), after, alt=solution, alt_at=0,
+                        alt_comment=_sentence("The move.", solution_text))
+
+
+def puzzle_pgn(start: chess.Board, tried: list[chess.Move], outcome: str, puzzle_id: str, url: str | None = None,
+               rating: int | None = None, category: str = "", today: dt.date | None = None,
+               solution: list[chess.Move] | None = None, solution_at: int = 0, solution_text: str = "") -> str:
+    """A Lichess puzzle, opening where you play from (after the opponent's first move): the moves you made, the last
+    of them the wrong one when you missed it, and the theme and rating as the comment before them. outcome: 'solved',
+    'missed' or 'skipped'. After a miss, `solution` is the puzzle's line from the position after `solution_at` of
+    your moves (where you went wrong), as a variation with `solution_text`."""
+    bits = [f"{category}." if category else "", f"Puzzle rating {rating}." if rating else "",
+            TRIED["skipped"] if outcome == "skipped" and not tried else ""]
+    headers = {"Event": f"Lichess puzzle {puzzle_id}", "Site": url or "",
+               "Date": (today or dt.date.today()).strftime("%Y.%m.%d"), "Result": "*"}
+    return position_pgn(start, tried, headers, " ".join(b for b in bits if b),
+                        TRIED.get(outcome, TRIED["missed"]) if tried else "",
+                        alt=solution if outcome != "solved" else None, alt_at=solution_at,
+                        alt_comment=_sentence("The solution.", solution_text))
+
+
+def game_card_file_name(con: sqlite3.Connection, game_id: int, ply: int) -> str:
+    """'2026-12-16 YourName vs Opponent M, move 14.pgn'."""
+    g = con.execute("SELECT date, white, black FROM games WHERE id=?", (game_id,)).fetchone()
+    if g is None:
+        return "Blunderprint drill.pgn"
+    name = _clean_name(f"{g['date'] or ''} {g['white'] or '?'} vs {g['black'] or '?'}, move {ply // 2 + 1}")
+    return (name or "Blunderprint drill") + ".pgn"
+
+
+def puzzle_file_name(puzzle_id: str) -> str:
+    """'Lichess puzzle 00sHx.pgn'."""
+    return (_clean_name(f"Lichess puzzle {puzzle_id}") or "Lichess puzzle") + ".pgn"
 
 
 def games_csv(con: sqlite3.Connection) -> str:
