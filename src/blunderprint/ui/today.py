@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import coach, db, endgames, lichess, plan, play, puzzles, stats
+from .. import coach, db, endgames, lichess, plan, play, puzzles, scope, stats
 from . import icons, theme
 from .board import COLORS
 from .charts import card, card_head
@@ -522,12 +522,12 @@ class TodayTab(QWidget):
         names = db.usernames()
         n_games = con.execute("SELECT COUNT(*) FROM games").fetchone()[0]
         if not names:
-            self.banner.setText("<b>Start here:</b> enter your chess.com username in "
+            self.banner.setText("<b>Start here:</b> enter your chess.com or Lichess username in "
                                 f"<a href='settings' style='color:{theme.ACCENT_TEXT}'>Settings</a>, then press "
-                                "<b>Sync chess.com</b> in Games. Your games get analysed automatically.")
+                                "<b>Sync games</b> in Games. Your games get analysed automatically.")
             self.banner.show()
         elif n_games == 0:
-            self.banner.setText("<b>Next step:</b> in Games, press <b>Sync chess.com</b> or <b>Paste PGN</b>. "
+            self.banner.setText("<b>Next step:</b> in Games, press <b>Sync games</b> or <b>Paste PGN</b>. "
                                 "Each game is analysed and your mistakes become drill cards.")
             self.banner.show()
         else:
@@ -552,16 +552,18 @@ class TodayTab(QWidget):
             title, advice, _theme = plan.FOCUS[cat]
             self.focus_title.setText(title)
             self.focus_title.setToolTip(
-                f"Why: '{cat}' is {round(100 * f[1] / f[2])}% of your mistakes in your last 20 analysed games "
-                "(blunders count double)." if f else
+                f"Why: '{cat}' is {round(100 * f[1] / f[2])}% of your mistakes in your last 20 analysed games that "
+                "count (Plan › Games that count; blunders count double)." if f else
                 "The starting focus. Once you have analysed games, it follows your most common mistake.")
             self._set_focus_text(advice)
             self._focus_category = cat if f else None
         n = 0
         if self._focus_category:
-            n = con.execute("""SELECT COUNT(*) FROM drill d JOIN moves m ON m.game_id=d.game_id AND m.ply=d.ply
-                               WHERE d.suspended IS NULL AND COALESCE(m.user_category, m.category)=?""",
-                            (self._focus_category,)).fetchone()[0]
+            cond, params = scope.where(con)
+            n = con.execute(f"""SELECT COUNT(*) FROM drill d JOIN moves m ON m.game_id=d.game_id AND m.ply=d.ply
+                               JOIN games g ON g.id=d.game_id
+                               WHERE d.suspended IS NULL AND COALESCE(m.user_category, m.category)=? AND {cond}""",
+                            (self._focus_category, *params)).fetchone()[0]
         if n:
             self.focus_btn.setText(f"Practise · {n} card{'s' if n != 1 else ''}")
             self.focus_btn.setToolTip(f"Drill only your '{self._focus_category}' cards.")

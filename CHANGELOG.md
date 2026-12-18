@@ -14,11 +14,28 @@ All notable changes to Blunderprint are listed here. The format follows
 - The export dialog chooses what goes into the file: your notes, your marked mistakes, Stockfish's better line as
   a variation, evaluations (`[%eval]`) and clock times, with a preview of the first game. The choice is kept for
   next time and for *Copy PGN*.
+- *Plan › Games that count*: choose which games Progress, this week's focus, the drill, the drill's rating and the
+  coach learn from, by source, clock (for example only 15+10, plus any over-the-board game) and first day. The
+  panel beside it shows what counts, what doesn't and why, and how many drill cards are paused. Changes apply at
+  once; nothing is deleted.
+- Switch chess.com, Lichess or over-the-board games off in *Settings › Where your games come from*. A source
+  that's off isn't synced and its games are hidden, until you tick it again. *Delete these games…* removes them
+  for good, with undo.
+- *Leave out of training* and *Count it again* in the Games list's right-click menu, for single games such as a
+  bullet game played for fun.
+- *Sync when the app starts* in Settings (off by default).
+- The Games list has *From* and *Clock* columns, and a *Show* menu for all games, the games that count or the
+  others. Games that don't count are dimmed, with the reason in *Status*. Progress says above its charts which
+  games it counts.
 
 ### Changed
 
 - *Games (PGN)* in Settings and *Export games as PGN* in Ctrl K open the export dialog. Its defaults give the same
   file as before. Each move's comment is now one `{ }`, evaluation first, the way Lichess writes it.
+- One *Sync games* button (and Ctrl K command) syncs every source that's on, in place of *Sync chess.com* and
+  *Sync Lichess*.
+- New games are analysed automatically only when they count; the others when you ask (right-click, *Analyse
+  again*). *Analyse new games* and *Re-analyse* in Settings work on the games that count.
 
 ## [1.1.0] - 2026-12-16
 

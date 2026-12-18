@@ -956,7 +956,7 @@ class PlayTab(QWidget):
             return
         logged = play.log_game(db.db(), self.session, g, self._minutes_played)
         self._say(f"<b>{_esc(g.result_text())}</b> {_esc(logged)}<br><span style='color:{theme.SERIOUS}'>Couldn't "
-                  f"get the game from Lichess ({_esc(msg)}). Sync Lichess in the Games tab later.</span>")
+                  f"get the game from Lichess ({_esc(msg)}). Press Sync games in the Games tab later.</span>")
         self.dataChanged.emit()
 
     def _new_game(self) -> None:

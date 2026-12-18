@@ -1498,14 +1498,6 @@
                 }
             },
             {
-                "code": "reportAttributeAccessIssue",
-                "range": {
-                    "startColumn": 47,
-                    "endColumn": 54,
-                    "lineCount": 1
-                }
-            },
-            {
                 "code": "reportOptionalMemberAccess",
                 "range": {
                     "startColumn": 39,
@@ -2778,14 +2770,6 @@
                 "range": {
                     "startColumn": 92,
                     "endColumn": 95,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportAttributeAccessIssue",
-                "range": {
-                    "startColumn": 90,
-                    "endColumn": 93,
                     "lineCount": 1
                 }
             }

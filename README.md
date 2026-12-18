@@ -104,11 +104,13 @@ $env:BLUNDERPRINT_DATA = "demo-data"; blunderprint
 
 ## Getting started
 
-1. **Settings**: enter your chess.com and/or Lichess username and save. Press **Connect Lichess** to play
-   games in the app and have solved puzzles count on your Lichess account.
-2. **Games**: press **Sync**. New games are analysed in the background. Over-the-board games: use
+1. **Settings**: enter your chess.com and/or Lichess username and save; untick a site you don't play on. Press
+   **Connect Lichess** to play games in the app and have solved puzzles count on your Lichess account.
+2. **Games**: press **Sync games**. New games are analysed in the background. Over-the-board games: use
    **Paste PGN** or **Open PGN file**.
-3. **Today**: press **Start training**, or work through the plan: tick off each task, or press **Start timer**
+3. **Plan › Games that count** (optional): train on some of your games only, for example 15+10 and
+   over-the-board games, without bullet played for fun. Right-click a single game in Games to leave it out.
+4. **Today**: press **Start training**, or work through the plan: tick off each task, or press **Start timer**
    for a countdown of the task's minutes. Puzzle, Play and Endgame tasks have buttons that open the right
    session and tick the task off when you're done.
 

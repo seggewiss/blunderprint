@@ -290,6 +290,9 @@ ADDED_COLUMNS = [
     ("puzzle_drill", "stability", "REAL"),
     ("puzzle_drill", "difficulty", "REAL"),
     ("puzzle_drill", "suspended", "TEXT"),
+    ("games", "excluded", "INTEGER"),      # 1: you left the game out of training (scope.py)
+    ("games", "origin", "TEXT"),           # chess.com, lichess or otb (scope.origin_of)
+    ("games", "clock", "TEXT"),            # the clock as players say it: 15+10 (scope.clock_label)
 ]
 
 
@@ -352,8 +355,9 @@ def _migrate(con: sqlite3.Connection, plan) -> None:
     for old, new in plan.LEGACY_AREAS.items():
         con.execute("UPDATE plan_tasks SET area=? WHERE area=?", (new, old))
         con.execute("UPDATE training_log SET area=? WHERE area=?", (new, old))
-    from . import endgames
+    from . import endgames, scope
     endgames.init(con)
+    scope.backfill(con)  # games imported before origins and clocks were stored
     # 1.3: Yusupov's series goes by colour (1s, then 2s, then 3s), not by title
     for phase, old, new in plan.MILESTONE_FIXES:
         row = con.execute("SELECT id, sort FROM milestones WHERE phase=? AND title=?", (phase, old)).fetchone()
@@ -392,6 +396,10 @@ DEFAULTS = {
     "auto_analyze": "1",
     "human_level": "auto",  # the drill's solutions: a Maia level (1100..1900), or auto = your rating + 200
     "sync_months": "3",
+    "sync_on_start": "0",       # Sync games when the app starts
+    "use_chesscom": "1",        # sources on in Settings (scope.py); off: not synced, games hidden
+    "use_lichess": "1",
+    "use_otb": "1",
     "coach_auto": "0",  # opt-in: an automatic review spends the player's API credit or Claude plan usage
     "drill_retention": "0.9",   # the chance you still know a card when it comes back (srs.py)
     "drill_daily_limit": "30",  # most drill cards on one day; 0 = no limit

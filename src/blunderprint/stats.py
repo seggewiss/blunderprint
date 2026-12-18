@@ -5,21 +5,22 @@ import datetime as dt
 import sqlite3
 from collections import Counter, defaultdict
 
-from . import db, human, srs
+from . import db, human, scope, srs
 
 PIECES = ("queen", "rook", "bishop", "knight", "pawn")
 
 
 def user_games(con: sqlite3.Connection, time_class: str = "all", last: int | None = None,
                analyzed_only: bool = False) -> list[sqlite3.Row]:
-    q = "SELECT * FROM games WHERE user_color IS NOT NULL"
-    params: list = []
+    """Your games that count (scope.py), oldest first."""
+    cond, params = scope.where(con)
+    q = f"SELECT g.* FROM games g WHERE {cond}"
     if time_class and time_class != "all":
-        q += " AND time_class=?"
+        q += " AND g.time_class=?"
         params.append(time_class)
     if analyzed_only:
-        q += " AND analyzed=1"
-    q += " ORDER BY date, end_time, id"
+        q += " AND g.analyzed=1"
+    q += " ORDER BY g.date, g.end_time, g.id"
     rows = con.execute(q, params).fetchall()
     if last:
         rows = rows[-last:]
@@ -181,10 +182,11 @@ def drill_due(con: sqlite3.Connection, capped: bool = True) -> int:
     """Due drill cards: own mistakes plus missed Lichess puzzles. capped: no more than today's limit still allows."""
     today = dt.date.today().isoformat()
     hide = f" AND NOT {human.SET_ASIDE}" if human.level_for(con) is not None else ""
+    cond, params = scope.where(con)
     own = con.execute(
         f"""SELECT COUNT(*) FROM drill d JOIN games g ON g.id = d.game_id
-            WHERE d.due <= ? AND g.user_color IS NOT NULL AND d.suspended IS NULL{hide}""",
-        (today,),
+            WHERE d.due <= ? AND {cond} AND d.suspended IS NULL{hide}""",
+        (today, *params),
     ).fetchone()[0]
     due = own + con.execute("SELECT COUNT(*) FROM puzzle_drill WHERE due <= ? AND suspended IS NULL",
                             (today,)).fetchone()[0]
