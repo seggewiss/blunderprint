@@ -1,6 +1,7 @@
 """Settings: usernames, engine, analysis strength, data folder."""
 from __future__ import annotations
 
+import datetime as dt
 import os
 
 from PySide6.QtCore import Qt, QUrl, Signal
@@ -13,6 +14,8 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
+    QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -26,16 +29,81 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import __version__, analysis, backup, coach, db, export, human, lichess, srs
+from .. import __version__, analysis, backup, coach, db, export, human, lichess, scope, srs
+from . import theme
 from .charts import card
 from .eboard_link import available as eboard_available
 from .eboard_link import controller as eboard_controller
 from .export_dialog import ExportDialog, all_games_scope
 
 
+class SourceRow(QFrame):
+    """One source in 'Where your games come from': on or off, its username, what it holds, and when it's off, a way
+    to delete its games for good."""
+    toggled = Signal(str, bool)
+    deleteRequested = Signal(str)
+
+    def __init__(self, origin: str, field: QLineEdit | None, parent=None):
+        super().__init__(parent)
+        self.origin = origin
+        self.field = field
+        self.setMinimumHeight(56)
+        grid = QGridLayout(self)
+        grid.setContentsMargins(14, 10, 14, 10)
+        grid.setHorizontalSpacing(16)
+        self.check = QCheckBox(scope.ORIGIN_NAMES[origin])
+        self.check.setMinimumWidth(184)
+        self.check.clicked.connect(lambda on: self.toggled.emit(self.origin, on))
+        grid.addWidget(self.check, 0, 0)
+        if field is not None:
+            field.setFixedWidth(240)
+            grid.addWidget(field, 0, 1)
+        else:
+            how = QLabel("Paste PGN and Open PGN file")
+            how.setObjectName("muted")
+            how.setFixedWidth(240)
+            grid.addWidget(how, 0, 1)
+        self.status = QLabel()
+        self.status.setObjectName("muted")
+        self.status.setWordWrap(True)
+        grid.addWidget(self.status, 0, 2)
+        self.delete = QPushButton()
+        self.delete.setObjectName("ghost")
+        self.delete.clicked.connect(lambda: self.deleteRequested.emit(self.origin))
+        grid.addWidget(self.delete, 0, 3)
+        grid.setColumnStretch(2, 1)
+
+    def show_state(self, on: bool, status: str, games: int) -> None:
+        self.check.setChecked(on)
+        self.check.setStyleSheet("font-weight: 600;" + ("" if on else f" color: {theme.TEXT_2};"))
+        if self.field is not None:
+            self.field.setEnabled(on)
+            self.field.setStyleSheet("" if on else f"color: {theme.TEXT_2};")
+        self.status.setText(status)
+        self.delete.setText(f"Delete these {games} game{'s' if games != 1 else ''}…")
+        self.delete.setVisible(not on and games > 0)
+        self.setStyleSheet(
+            f"SourceRow {{ background: {theme.SURFACE_2}; border: 1px solid {theme.SURFACE_2}; border-radius: 8px; }}"
+            if on else
+            f"SourceRow {{ background: {theme.SURFACE}; border: 1px dashed {theme.BORDER_STRONG}; "
+            "border-radius: 8px; }")
+
+
+def _when(iso: str) -> str:
+    """'today at 09:12', 'yesterday at 18:40', '12 Dec at 10:03'."""
+    try:
+        t = dt.datetime.fromisoformat(iso)
+    except ValueError:
+        return ""
+    days = (dt.date.today() - t.date()).days
+    day = "today" if days == 0 else "yesterday" if days == 1 else f"{t.day} {t:%b}"
+    return f"{day} at {t:%H:%M}"
+
+
 class SettingsTab(QWidget):
     changed = Signal()
     reanalyseAll = Signal()
+    openScope = Signal()            # Plan › Games that count
     undoable = Signal(str, object)  # toast text, a function that takes the action back
     notice = Signal(str)            # a short message for the toast
 
@@ -52,26 +120,57 @@ class SettingsTab(QWidget):
         root.setContentsMargins(24, 16, 24, 16)
         root.setSpacing(16)
 
-        c, l = card("You", "These names tell the app which side you played. Separate several with commas "
-                           "(e.g. chess.com name, Lichess name, your real name for over-the-board games).")
+        c, l = card("Where your games come from", "Sync games fetches every source that's on. A source that's off "
+                    "isn't synced, and its games are hidden and don't count. Nothing is deleted: tick it again and "
+                    "they're back.")
+        self.sources_card = c
+        def label(text: str) -> QLabel:
+            lab = QLabel(text)
+            lab.setFixedWidth(160)
+            return lab
+
         f = QFormLayout()
+        names_box = QVBoxLayout()
+        names_box.setSpacing(4)
         self.names = QLineEdit()
-        self.names.setPlaceholderText("your-chesscom-name, Your Name (as in your OTB PGNs)")
+        self.names.setPlaceholderText("yourname, Your Name (as in your over-the-board PGNs)")
+        self.names.setMaximumWidth(460)
+        names_hint = QLabel("They tell the app which side you played, also in over-the-board PGNs. Separate "
+                            "several with commas.")
+        names_hint.setObjectName("muted")
+        names_box.addWidget(self.names)
+        names_box.addWidget(names_hint)
+        f.addRow(label("My names"), names_box)
+        l.addLayout(f)
         self.chesscom = QLineEdit()
         self.chesscom.setPlaceholderText("chess.com username")
         self.lichess = QLineEdit()
-        self.lichess.setPlaceholderText("Lichess username (optional)")
+        self.lichess.setPlaceholderText("Lichess username")
+        self.source_rows: dict[str, SourceRow] = {}
+        for origin, field in (("chess.com", self.chesscom), ("lichess", self.lichess), ("otb", None)):
+            row_w = SourceRow(origin, field)
+            row_w.toggled.connect(self._source_toggled)
+            row_w.deleteRequested.connect(self._delete_source)
+            self.source_rows[origin] = row_w
+            l.addWidget(row_w)
+        f = QFormLayout()
         self.months = QSpinBox()
         self.months.setRange(0, 240)
         self.months.setSuffix(" months")
         self.months.setSpecialValueText("everything")
-        f.addRow("My names", self.names)
-        f.addRow("chess.com", self.chesscom)
-        f.addRow("Lichess", self.lichess)
-        f.addRow("Sync history", self.months)
+        self.months.setMaximumWidth(160)
+        f.addRow(label("Sync history"), self.months)
+        self.sync_on_start = QCheckBox("Sync when the app starts")
+        self.sync_on_start.setToolTip("Fetch new games from the sources that are on each time Blunderprint starts.")
+        f.addRow("", self.sync_on_start)
         l.addLayout(f)
+        link = QLabel(f"Which games count for training is set in <a href='scope' style='color:{theme.ACCENT_TEXT}'>"
+                      "Plan › Games that count</a>.")
+        link.setObjectName("muted")
+        link.linkActivated.connect(lambda _h: self.openScope.emit())
+        l.addWidget(link)
         root.addWidget(c)
-        self._sections: list[tuple[str, QWidget]] = [("Your names and sync history", c)]
+        self._sections: list[tuple[str, QWidget]] = [("Where your games come from: sources, names, sync", c)]
 
         c, l = card("Lichess", "Connect your Lichess account to play games in the Play tab, and so the puzzles you "
                                "solve count on Lichess (puzzle rating, puzzle dashboard) and Lichess only sends puzzles "
@@ -167,7 +266,7 @@ class SettingsTab(QWidget):
         self.human_label.setWordWrap(True)
         f.addRow("", self.human_label)
         l.addLayout(f)
-        re = QPushButton("Re-analyse all games with these settings")
+        re = QPushButton("Re-analyse the games that count with these settings")
         re.clicked.connect(self._reanalyse)
         l.addWidget(re)
         root.addWidget(c)
@@ -343,7 +442,9 @@ class SettingsTab(QWidget):
         self.names.setText(db.get("usernames"))
         self.chesscom.setText(db.get("chesscom_user"))
         self.lichess.setText(db.get("lichess_user"))
+        self._sources_text()
         self.months.setValue(int(db.get("sync_months") or 3))
+        self.sync_on_start.setChecked(db.get("sync_on_start") == "1")
         self.engine.setText(db.get("engine_path"))
         self.depth.setValue(int(db.get("depth") or 16))
         self.movetime.setValue(float(db.get("movetime") or 1.0))
@@ -381,6 +482,77 @@ class SettingsTab(QWidget):
         self._backup_text()
         self.saved.setText("")
 
+    # ------------------------------------------------------------------ where your games come from
+    def _sources_text(self) -> None:
+        con = db.db()
+        sc = scope.Scope.load(con)
+        for origin, row in self.source_rows.items():
+            games, cards = scope.origin_numbers(con, origin)
+            on = sc.use[origin]
+            if not on:
+                status = (f"Off · {games} game{'s' if games != 1 else ''} hidden, "
+                          f"{cards} drill card{'s' if cards != 1 else ''} paused" if games else "Off")
+            else:
+                status = f"{games} game{'s' if games != 1 else ''}"
+                if origin != "otb":
+                    when = db.get(f"last_sync_{origin.replace('.', '')}", con)
+                    if not (row.field.text().strip() if row.field is not None else ""):
+                        status += " · add your username to sync"
+                    elif when and _when(when):
+                        status += f" · synced {_when(when)}"
+            row.show_state(on, status, games)
+
+    def _source_toggled(self, origin: str, on: bool) -> None:
+        con = db.db()
+        sc = scope.Scope.load(con)
+        name = scope.ORIGIN_NAMES[origin]
+        games, cards = scope.origin_numbers(con, origin)
+        if not on and games:
+            other = [o for o in ("lichess", "chess.com") if o != origin and sc.use[o]]
+            rating = (f", and the drill's solutions follow your {scope.ORIGIN_NAMES[other[0]]} rating"
+                      if origin != "otb" and other else "")
+            whose = "Your over-the-board" if origin == "otb" else "Its"
+            box = QMessageBox(QMessageBox.Icon.Question, f"Hide {name}'s games?" if origin != "otb" else
+                              "Hide your over-the-board games?",
+                              f"{whose} {games} game{'s' if games != 1 else ''} stop counting and leave the Games list. "
+                              f"Their {cards} drill card{'s' if cards != 1 else ''} pause{rating}.\n\n"
+                              f"Nothing is deleted. Tick {name} again to get everything back.", parent=self)
+            box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
+            hide = box.addButton(f"Hide {name}" if origin != "otb" else "Hide them", QMessageBox.ButtonRole.AcceptRole)
+            box.setDefaultButton(hide)
+            box.exec()
+            if box.clickedButton() is not hide:
+                self.source_rows[origin].check.setChecked(True)
+                return
+        sc.use[origin] = on
+        sc.save(con)
+        self._sources_text()
+        self._human_status()
+        self.changed.emit()
+
+    def _delete_source(self, origin: str) -> None:
+        con = db.db()
+        name = scope.ORIGIN_NAMES[origin]
+        ids = [r[0] for r in con.execute("SELECT id FROM games WHERE COALESCE(origin, 'otb')=?", (origin,))]
+        if not ids:
+            return
+        _games, cards = scope.origin_numbers(con, origin)
+        what = "your over-the-board games" if origin == "otb" else f"the {len(ids)} {name} games"
+        if QMessageBox.question(
+                self, "Delete games", f"Delete {what} from this app for good? Their analysis, your notes and "
+                f"{cards} drill card{'s' if cards != 1 else ''} go with them.\n\nYou can undo it right after; the "
+                "daily backup has them too.") != QMessageBox.StandardButton.Yes:
+            return
+        saved = db.delete_games(con, ids)
+        self._sources_text()
+        self.changed.emit()
+
+        def undo() -> None:
+            db.restore_games(db.db(), saved)
+            self._sources_text()
+            self.changed.emit()
+        self.undoable.emit(f"Deleted {len(ids)} {name} game{'s' if len(ids) != 1 else ''}.", undo)
+
     def _engine_status(self) -> None:
         found = analysis.find_engine(self.engine.text().strip())
         self.engine_status.setText(f"Using: {found}" if found else
@@ -415,6 +587,7 @@ class SettingsTab(QWidget):
         db.put("chesscom_user", cc)
         db.put("lichess_user", li)
         db.put("sync_months", str(self.months.value()))
+        db.put("sync_on_start", "1" if self.sync_on_start.isChecked() else "0")
         db.put("engine_path", self.engine.text().strip())
         db.put("depth", str(self.depth.value()))
         db.put("movetime", str(self.movetime.value()))
@@ -431,6 +604,7 @@ class SettingsTab(QWidget):
         if self.key.text().strip():
             self._save_key()
         self._engine_status()
+        self._sources_text()
         # games imported before the names were set: work out the side now
         from .. import pgnio
         con = db.db()
@@ -777,7 +951,9 @@ class SettingsTab(QWidget):
 
     def _reanalyse(self) -> None:
         self.save()
-        n = db.db().execute("SELECT COUNT(*) FROM games").fetchone()[0]
-        if QMessageBox.question(self, "Re-analyse", f"Analyse all {n} games again? This runs in the background "
-                                "and your category corrections are kept.") == QMessageBox.Yes:
+        cond, params = scope.where(db.db())
+        n = db.db().execute(f"SELECT COUNT(*) FROM games g WHERE {cond}", params).fetchone()[0]
+        if QMessageBox.question(self, "Re-analyse", f"Analyse the {n} games that count again? This runs in the "
+                                "background and your category corrections are kept. Other games: right-click them "
+                                "in Games and choose Analyse again.") == QMessageBox.StandardButton.Yes:
             self.reanalyseAll.emit()

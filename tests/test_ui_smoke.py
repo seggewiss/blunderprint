@@ -349,3 +349,100 @@ def test_settings_training_backup_and_sections(window):
     assert len(backup.backups()) == 1
     names = [name for name, _w in s.sections()]
     assert "Backups and export" in names
+
+
+def test_games_that_count_in_games_plan_settings_and_progress(window, qtbot, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox, QPushButton
+    from tests.test_scope import CHESSCOM, LICHESS_BULLET, LICHESS_RAPID, OTB
+
+    from blunderprint import pgnio, scope
+
+    con = db.db()
+    ids = {name: pgnio.import_text(con, pgn, ["TestPlayer"])[0][0]
+           for name, pgn in (("chesscom", CHESSCOM), ("bullet", LICHESS_BULLET), ("rapid", LICHESS_RAPID),
+                             ("otb", OTB))}
+    sc = scope.Scope.load(con)
+    sc.clocks = {"15+10"}
+    sc.save(con)
+
+    # Games: every game listed, the ones that don't count dimmed with the reason
+    games = window.games
+    window.go(games)
+    status = {games._gid(r): games.table.item(r, len(games.COLS) - 1).text() for r in range(games.table.rowCount())}
+    assert status[ids["bullet"]] == "Doesn't count (1+0)"
+    assert status[ids["chesscom"]] == "Doesn't count (10+0)"
+    assert status[ids["rapid"]] == "Not analysed"
+    assert games.table.item(0, games.COLS.index("Clock")).text() == "1+0"
+    assert games.count.text().startswith("4 games, 2 count for training, 2 don't (dimmed)")
+    games.show_combo.setCurrentIndex(1)
+    assert games.table.rowCount() == 2 and games.show_combo.itemText(1) == "Games that count (2)"
+    games.show_combo.setCurrentIndex(0)
+
+    games.set_left_out([ids["rapid"]], True)
+    assert scope.counting_ids(con, [ids["rapid"]]) == []
+    assert "Left out by you" in [games.table.item(r, len(games.COLS) - 1).text() for r in range(4)]
+    window.undo()
+    assert scope.counting_ids(con, [ids["rapid"]]) == [ids["rapid"]]
+
+    # Plan › Games that count: tick bullet as well
+    page = window.plan.scope
+    window._plan_page(page)
+    assert window.plan.tabs.currentWidget() is page
+    assert page.big.text() == "2"
+    qtbot.wait(20)  # new chips show once the event loop runs
+    chip = next(b for b in page.findChildren(QPushButton) if b.isVisible() and b.text().endswith("1+0   1"))
+    chip.click()
+    assert scope.Scope.load(con).clocks == {"15+10", "1+0"}
+    assert page.big.text() == "3"
+
+    # Settings: switching chess.com off asks first, then hides its games everywhere
+    monkeypatch.setattr(QMessageBox, "exec", lambda self: 0)
+    monkeypatch.setattr(QMessageBox, "clickedButton", lambda self: next(
+        b for b in self.buttons() if self.buttonRole(b) == QMessageBox.ButtonRole.AcceptRole))
+    s = window.settings
+    window.go(s)
+    s._source_toggled("chess.com", False)
+    assert db.get("use_chesscom") == "0"
+    row = s.source_rows["chess.com"]
+    assert row.status.text() == "Off · 1 game hidden, 0 drill cards paused" and not row.delete.isHidden()
+    window.go(games)
+    assert games.table.rowCount() == 3
+    assert "1 chess.com game hidden" in games.count.text()
+    assert window._game_commands(con, "opponentone") == []
+
+    # Progress says what it's counting
+    window.go(window.progress_tab)
+    assert window.progress_tab.scope_text.text().startswith("<b>3 games count: Lichess 1+0, 15+10 and over the board.")
+
+    titles = {c.title for c in window.commands("")}
+    assert {"Sync games", "Games that count"} <= titles and "Sync chess.com games" not in titles
+
+
+def test_sync_games_fetches_every_source_that_is_on(window, monkeypatch):
+    from blunderprint.ui import main_window
+
+    started = []
+
+    class FakeWorker:
+        def __init__(self, jobs, _parent):
+            started.append(jobs)
+            self.status = self.finishedSync = type("S", (), {"connect": lambda *_a: None})()
+
+        def start(self):
+            pass
+
+        def isRunning(self):
+            return False
+
+    monkeypatch.setattr(main_window, "SyncWorker", FakeWorker)
+    db.put("chesscom_user", "me1")
+    db.put("lichess_user", "me2")
+    db.put("sync_months", "3")
+    window.sync()
+    assert started[-1] == [("chess.com", "me1", 3), ("lichess", "me2", 180)]
+    db.put("use_chesscom", "0")
+    window.sync()
+    assert started[-1] == [("lichess", "me2", 180)]
+    db.put("use_lichess", "0")
+    window.sync(quiet=True)  # nothing on: nothing to fetch, and no message box at start-up
+    assert len(started) == 2

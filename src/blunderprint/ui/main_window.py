@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import __version__, backup, coach, db, lichess, puzzles, srs, stats
+from .. import __version__, backup, coach, db, lichess, puzzles, scope, srs, stats
 from . import theme
 from .coach_tab import CoachTab
 from .drill import DrillTab
@@ -167,7 +167,13 @@ class MainWindow(QMainWindow):
         self.settings.undoable.connect(self.offer_undo)
         self.settings.notice.connect(lambda text: self.toast.show_message(text, seconds=6))
         self.settings.reanalyseAll.connect(
-            lambda: self.request_analysis([r[0] for r in db.db().execute("SELECT id FROM games ORDER BY date DESC")]))
+            lambda: self.request_analysis(self._counting([r[0] for r in db.db().execute(
+                "SELECT id FROM games ORDER BY date DESC")])))
+        self.settings.openScope.connect(lambda: self._plan_page(self.plan.scope))
+        self.progress_tab.openScope.connect(lambda: self._plan_page(self.plan.scope))
+        self.games.openSettings.connect(lambda: self._open_setting(self.settings.sources_card))
+        self.plan.scope.openSettings.connect(lambda: self._open_setting(self.settings.sources_card))
+        self.plan.scope.analyseRequested.connect(self.request_analysis)
 
         keys: list[tuple[str, Callable[[], None]]] = [
             ("Ctrl+K", self.open_palette), ("Ctrl+J", self.toggle_coach), ("Ctrl+Z", self.undo),
@@ -198,13 +204,16 @@ class MainWindow(QMainWindow):
         self._midnight.start(60_000)
         self.go(self.today)
 
-        pending = [r[0] for r in db.db().execute("SELECT id FROM games WHERE analyzed=0 ORDER BY date DESC")]
+        pending = self._counting([r[0] for r in db.db().execute(
+            "SELECT id FROM games WHERE analyzed=0 ORDER BY date DESC")])
         if pending and db.get("auto_analyze") == "1":
             QTimer.singleShot(800, lambda: self.request_analysis(pending))
         elif "--selftest" not in sys.argv:
             QTimer.singleShot(4000, self._maybe_review)
         if "--selftest" not in sys.argv:
             QTimer.singleShot(3000, self._daily_backup)
+            if db.get("sync_on_start") == "1":
+                QTimer.singleShot(2000, lambda: self.sync(quiet=True))
             if lichess.can_play():
                 QTimer.singleShot(2500, self.play.check_ongoing)  # a game left going on when the app was closed
 
@@ -292,8 +301,9 @@ class MainWindow(QMainWindow):
             Command("Endgames", "Actions", self.start_endgames, words="tablebase practice"),
             Command("Play a game on Lichess", "Actions", lambda: self.go(self.play), words="opponent online"),
             Command("Ask the coach", "Actions", lambda: self.toggle_coach(True), keys="Ctrl J", words="ai claude chat"),
-            Command("Sync chess.com games", "Actions", lambda: self.sync("chess.com"), words="import download"),
-            Command("Sync Lichess games", "Actions", lambda: self.sync("lichess"), words="import download"),
+            Command("Sync games", "Actions", self.sync, words="import download chess.com lichess"),
+            Command("Games that count", "Actions", lambda: self._plan_page(self.plan.scope),
+                    words="scope clocks time control bullet exclude filter"),
             Command("Paste PGN", "Actions", self._paste_pgn, words="import game"),
             Command("Log other training", "Actions", self.today.log_other, words="club minutes time"),
             Command("Add a task to the plan", "Actions", self._add_plan_task, words="week schedule new"),
@@ -304,10 +314,11 @@ class MainWindow(QMainWindow):
             Command("Keyboard shortcuts", "Actions", self.show_keys, keys="?", words="keys help"),
             Command("Focus mode", "Actions", self.toggle_focus, keys="Ctrl .", words="quiet distraction"),
         ]
+        cond, params = scope.where(con)
         for cat, n in con.execute(
-                """SELECT COALESCE(m.user_category, m.category) AS cat, COUNT(*) FROM drill d
+                f"""SELECT COALESCE(m.user_category, m.category) AS cat, COUNT(*) FROM drill d
                    JOIN moves m ON m.game_id=d.game_id AND m.ply=d.ply JOIN games g ON g.id=d.game_id
-                   WHERE g.user_color IS NOT NULL AND d.suspended IS NULL GROUP BY cat ORDER BY COUNT(*) DESC"""):
+                   WHERE {cond} AND d.suspended IS NULL GROUP BY cat ORDER BY COUNT(*) DESC""", params):
             if cat:
                 out.append(Command(f"Drill only {cat} cards", "Cards", lambda c=cat: self.drill_category(c),
                                    f"{n} card{'s' if n != 1 else ''}", words="mistakes practise"))
@@ -327,13 +338,15 @@ class MainWindow(QMainWindow):
 
     def _game_commands(self, con, query: str) -> list[Command]:
         words = [w for w in query.lower().split() if len(w) >= 2 and w not in ("vs", "game", "games")]
+        shown, sparams = scope.Scope.load(con).visible("")  # a source that's off is hidden here too
         if not words:
-            rows = con.execute("SELECT * FROM games ORDER BY date DESC, end_time DESC LIMIT 5").fetchall()
+            rows = con.execute(f"SELECT * FROM games WHERE {shown} ORDER BY date DESC, end_time DESC LIMIT 5",
+                               sparams).fetchall()
         else:
             cond = " AND ".join(["LOWER(COALESCE(white,'') || ' ' || COALESCE(black,'') || ' ' || COALESCE(opening,'') "
                                  "|| ' ' || COALESCE(date,'') || ' ' || COALESCE(time_class,'')) LIKE ?"] * len(words))
-            rows = con.execute(f"SELECT * FROM games WHERE {cond} ORDER BY date DESC LIMIT 12",
-                               [f"%{w}%" for w in words]).fetchall()
+            rows = con.execute(f"SELECT * FROM games WHERE {shown} AND {cond} ORDER BY date DESC LIMIT 12",
+                               [*sparams, *(f"%{w}%" for w in words)]).fetchall()
         out = []
         for g in rows:
             opp = g["opponent"] or (g["black"] if g["user_color"] == "white" else g["white"])
@@ -449,7 +462,7 @@ class MainWindow(QMainWindow):
         self.games.refresh()
         self._soon_refresh()
         if db.get("auto_analyze") == "1":
-            self.request_analysis([gid])
+            self.request_analysis(self._counting([gid]))
 
     def _eboard_status(self, text: str) -> None:
         self.eboard_label.setText(text)
@@ -474,7 +487,9 @@ class MainWindow(QMainWindow):
         due = stats.drill_due(con)
         self.rail.buttons["train"].set_badge(str(due) if due else "")
         seen = db.get("games_seen_at") or ""
-        new = con.execute("SELECT COUNT(*) FROM games WHERE imported_at > ?", (seen,)).fetchone()[0] if seen else 0
+        shown, sparams = scope.Scope.load(con).visible("")
+        new = con.execute(f"SELECT COUNT(*) FROM games WHERE imported_at > ? AND {shown}",
+                          (seen, *sparams)).fetchone()[0] if seen else 0
         self.rail.buttons["games"].set_badge(f"{new} new" if new else "", muted=True)
 
     def _ask_coach(self, question: str) -> None:
@@ -554,35 +569,58 @@ class MainWindow(QMainWindow):
             self.status.setText("Stopping after the current position…")
 
     # ------------------------------------------------------------------ sync
-    def sync(self, site: str) -> None:
+    SYNC_SITES = (("chess.com", "chesscom_user"), ("lichess", "lichess_user"))
+
+    def sync(self, site: str = "", quiet: bool = False) -> None:
+        """Sync games: every online source that's on in Settings and has a username (or just `site`). quiet: at
+        start-up, without asking for a username or showing a message box."""
         if self.sync_worker is not None and self.sync_worker.isRunning():
             return
-        key = "chesscom_user" if site == "chess.com" else "lichess_user"
-        user = db.get(key).strip()
-        if not user:
-            user, ok = QInputDialog.getText(self, f"Sync {site}", f"Your {site} username:")
+        sc = scope.Scope.load()
+        sites = [(s, key) for s, key in self.SYNC_SITES if sc.use[s] and (not site or s == site)]
+        if not sites:
+            if not quiet:
+                QMessageBox.information(self, "Sync games", "chess.com and Lichess are both off in Settings › Where "
+                                        "your games come from, so there is nothing to sync.")
+            return
+        jobs = [(s, db.get(key).strip()) for s, key in sites if db.get(key).strip()]
+        if not jobs:
+            if quiet:
+                return
+            s, key = sites[0]  # the other one's name goes in Settings › Where your games come from
+            name = scope.ORIGIN_NAMES[s]
+            user, ok = QInputDialog.getText(self, "Sync games", f"Your {name} username (switch {name} off in "
+                                            "Settings if you don't play there):")
             user = user.strip()
             if not ok or not user:
                 return
             db.put(key, user)
+            jobs = [(s, user)]
         months = int(db.get("sync_months") or 3)
-        amount = months if site == "chess.com" else (200 if months == 0 else min(500, 60 * months))
-        self.sync_worker = SyncWorker(site, user, amount, self)
+        jobs3 = [(s, user, months if s == "chess.com" else (200 if months == 0 else min(500, 60 * months)))
+                 for s, user in jobs]
+        self.sync_worker = SyncWorker(jobs3, self)
         self.sync_worker.status.connect(self.status.setText)
-        self.sync_worker.finishedSync.connect(self._synced)
-        self.status.setText(f"Connecting to {site}…")
+        self.sync_worker.finishedSync.connect(lambda new, dupes, error: self._synced(new, dupes, error, quiet))
+        self.status.setText(f"Connecting to {' and '.join(scope.ORIGIN_NAMES[s] for s, _u in jobs)}…")
         self.sync_worker.start()
 
-    def _synced(self, new: list, dupes: int, error: str) -> None:
+    def _synced(self, new: list, dupes: int, error: str, quiet: bool = False) -> None:
+        if new or dupes:
+            self.games.refresh()
+            self._soon_refresh()
         if error:
             self.status.setText(f"Sync failed: {error}")
-            QMessageBox.warning(self, "Sync", f"Sync failed: {error}")
-            return
-        self.status.setText(f"Sync done: {len(new)} new game(s), {dupes} already here.")
-        self.games.refresh()
-        self._soon_refresh()
-        if new and db.get("auto_analyze") == "1":
-            self.request_analysis(new)
+            if not quiet:
+                QMessageBox.warning(self, "Sync", f"Sync failed: {error}")
+        else:
+            self.status.setText(f"Sync done: {len(new)} new game(s), {dupes} already here.")
+        counting = self._counting(new)
+        if counting and db.get("auto_analyze") == "1":
+            self.request_analysis(counting)  # games that don't count are analysed only when you ask
+
+    def _counting(self, ids: list) -> list:
+        return scope.counting_ids(db.db(), list(ids))
 
     # ------------------------------------------------------------------ close
     def closeEvent(self, e) -> None:

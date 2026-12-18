@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
 from .. import db, plan, resources
 from . import icons, theme
 from .charts import card, card_head
+from .scope_page import ScopePage
 
 FIT_REQUEST = ("Fit my weekly plan to my books and courses list. Use them where they fit, starting from where I "
                "am in each, leave out anything marked 'not for now', and replace tasks that still point to books I "
@@ -938,7 +939,9 @@ class PlanTab(QWidget):
         self.week = WeekPage()
         self.milestones = MilestonesPage()
         self.books = BooksPage()
-        for page, name in ((self.week, "Week"), (self.milestones, "Milestones"), (self.books, "Books and courses")):
+        self.scope = ScopePage()
+        for page, name in ((self.week, "Week"), (self.milestones, "Milestones"), (self.books, "Books and courses"),
+                           (self.scope, "Games that count")):
             self.tabs.addTab(page, name)
             page.changed.connect(self.dataChanged.emit)
         self.week.undoable.connect(self.undoable.emit)
@@ -949,7 +952,7 @@ class PlanTab(QWidget):
 
     def refresh(self) -> None:
         page = self.tabs.currentWidget()
-        if isinstance(page, WeekPage | MilestonesPage | BooksPage):
+        if isinstance(page, WeekPage | MilestonesPage | BooksPage | ScopePage):
             page.refresh()
 
     def show_page(self, page: QWidget) -> None:

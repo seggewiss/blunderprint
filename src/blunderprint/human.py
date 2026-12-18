@@ -64,9 +64,12 @@ def available() -> bool:
 
 
 def player_rating(con: sqlite3.Connection) -> int | None:
-    """The median of your ratings in your last 20 games."""
+    """The median of your ratings in your last 20 games that count (scope.py)."""
+    from . import scope
+    cond, params = scope.where(con)
     ratings = [r[0] for r in con.execute(
-        "SELECT user_elo FROM games WHERE user_elo > 0 AND user_color IS NOT NULL ORDER BY date DESC, id DESC LIMIT 20")]
+        f"SELECT g.user_elo FROM games g WHERE g.user_elo > 0 AND {cond} ORDER BY g.date DESC, g.id DESC LIMIT 20",
+        params)]
     return round(statistics.median(ratings)) if ratings else None
 
 
@@ -242,11 +245,14 @@ def prepare(con: sqlite3.Connection, stockfish: chess.engine.SimpleEngine, maia:
 
 
 def unprepared(con: sqlite3.Connection, level: int, game_id: int | None = None) -> list[tuple[int, int]]:
-    """Drill cards without a solution for this level, the ones due first."""
-    q = """SELECT d.game_id, d.ply FROM drill d JOIN games g ON g.id = d.game_id
-           WHERE g.user_color IS NOT NULL
+    """Drill cards without a solution for this level, the ones due first. Paused cards (their game doesn't count)
+    wait until they come back."""
+    from . import scope
+    cond, cparams = scope.where(con)
+    q = f"""SELECT d.game_id, d.ply FROM drill d JOIN games g ON g.id = d.game_id
+           WHERE {cond}
              AND NOT EXISTS (SELECT 1 FROM drill_human h WHERE h.game_id = d.game_id AND h.ply = d.ply AND h.level = ?)"""
-    params: list = [level]
+    params: list = [*cparams, level]
     if game_id is not None:
         q += " AND d.game_id = ?"
         params.append(game_id)

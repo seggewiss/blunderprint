@@ -1,6 +1,7 @@
 """Background threads: engine analysis and online sync."""
 from __future__ import annotations
 
+import datetime as dt
 import threading
 import traceback
 
@@ -107,24 +108,34 @@ class SyncWorker(QThread):
     status = Signal(str)
     finishedSync = Signal(list, int, str)  # new ids, duplicates, error text
 
-    def __init__(self, site: str, username: str, amount: int, parent=None):
+    def __init__(self, jobs: list[tuple[str, str, int]], parent=None):
+        """jobs: (site, username, amount) for each source to sync, one after the other."""
         super().__init__(parent)
-        self.site, self.username, self.amount = site, username, amount
+        self.jobs = jobs
 
     def run(self) -> None:
         con = db.connect()
+        new: list[int] = []
+        dupes = 0
+        errors: list[str] = []
         try:
             names = db.usernames(con)
-            if self.site == "chess.com":
-                new, dupes = pgnio.import_chesscom(con, self.username, self.amount, names, self.status.emit)
-            else:
-                new, dupes = pgnio.import_lichess(con, self.username, self.amount, names, self.status.emit)
-            self.finishedSync.emit(new, dupes, "")
-        except Exception as exc:
-            msg = str(exc)
-            if "404" in msg:
-                msg = f"User '{self.username}' was not found on {self.site}."
-            self.finishedSync.emit([], 0, msg)
+            for site, username, amount in self.jobs:
+                try:
+                    if site == "chess.com":
+                        n, d = pgnio.import_chesscom(con, username, amount, names, self.status.emit)
+                    else:
+                        n, d = pgnio.import_lichess(con, username, amount, names, self.status.emit)
+                    new += n
+                    dupes += d
+                    db.put(f"last_sync_{site.replace('.', '')}",
+                           dt.datetime.now().isoformat(timespec="minutes"), con)  # shown in Settings
+                except Exception as exc:
+                    msg = str(exc)
+                    if "404" in msg:
+                        msg = f"User '{username}' was not found on {site}."
+                    errors.append(f"{site}: {msg}" if len(self.jobs) > 1 else msg)
+            self.finishedSync.emit(new, dupes, " ".join(errors))
         finally:
             con.close()
 

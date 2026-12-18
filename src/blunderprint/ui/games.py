@@ -35,7 +35,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import analysis, db, pgnio, plan
+from .. import analysis, db, pgnio, plan, scope
 from . import theme
 from .board import BEST_ARROW, INFO_ARROW, PLAYED_ARROW, Arrow, BoardWidget
 from .charts import EvalGraph
@@ -94,13 +94,16 @@ class PasteDialog(QDialog):
 
 class GamesTab(QWidget):
     analyseRequested = Signal(list)
-    syncRequested = Signal(str)
+    syncRequested = Signal()
+    openSettings = Signal()         # Settings › Where your games come from
     dataChanged = Signal()
     undoable = Signal(str, object)  # toast text, a function that takes the action back
     notice = Signal(str)            # a short message for the toast
 
-    COLS =["Date", "Side", "Opponent", "Opp. Elo", "My Elo", "Result", "Type", "Opening", "Accuracy",
-            "?!", "?", "??", "Status"]
+    COLS = ["Date", "Side", "Opponent", "Opp. Elo", "My Elo", "Result", "From", "Clock", "Type", "Opening",
+            "Accuracy", "?!", "?", "??", "Status"]
+    OPENING, BLUNDERS = 9, 13
+    SHOW = ("All games", "Games that count", "Games that don't")
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -108,11 +111,9 @@ class GamesTab(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(24, 16, 24, 16)
         bar = QHBoxLayout()
-        b_sync = QPushButton("Sync chess.com")
-        b_sync.setObjectName("primary")
-        b_sync.clicked.connect(lambda: self.syncRequested.emit("chess.com"))
-        b_li = QPushButton("Sync Lichess")
-        b_li.clicked.connect(lambda: self.syncRequested.emit("lichess"))
+        self.b_sync = QPushButton("Sync games")
+        self.b_sync.setObjectName("primary")
+        self.b_sync.clicked.connect(self.syncRequested.emit)
         b_paste = QPushButton("Paste PGN")
         b_paste.clicked.connect(self._paste)
         b_file = QPushButton("Open PGN file")
@@ -120,24 +121,34 @@ class GamesTab(QWidget):
         b_export = QPushButton("Export PGN…")
         b_export.setToolTip("Export the selected games, the games shown or all of them as PGN")
         b_export.clicked.connect(lambda: self.export_pgn())
-        for b in (b_sync, b_li, b_paste, b_file, b_export):
+        for b in (self.b_sync, b_paste, b_file, b_export):
             bar.addWidget(b)
         bar.addStretch(1)
+        self.show_combo = QComboBox()
+        self.show_combo.addItems(self.SHOW)
+        self.show_combo.setMinimumWidth(170)
+        self.show_combo.setToolTip("Games that count for training: Plan › Games that count, and the games you "
+                                   "didn't leave out")
+        self.show_combo.currentIndexChanged.connect(self.refresh)
         self.filter = QComboBox()
         self.filter.addItems(["All types", "rapid", "blitz", "bullet", "classical", "daily"])
         self.filter.currentIndexChanged.connect(self.refresh)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search opponent or opening")
-        self.search.setFixedWidth(220)
+        self.search.setFixedWidth(200)
         self.search.textChanged.connect(self.refresh)
         b_an = QPushButton("Analyse new games")
+        b_an.setToolTip("Analyse the games that count that aren't analysed yet")
         b_an.clicked.connect(self._analyse_new)
+        bar.addWidget(self.show_combo)
         bar.addWidget(self.filter)
         bar.addWidget(self.search)
         bar.addWidget(b_an)
         lay.addLayout(bar)
         self.count = QLabel()
         self.count.setObjectName("muted")
+        self.count.setTextFormat(Qt.TextFormat.RichText)
+        self.count.linkActivated.connect(lambda _h: self.openSettings.emit())
         lay.addWidget(self.count)
 
         self.table = QTableWidget(0, len(self.COLS))
@@ -153,10 +164,10 @@ class GamesTab(QWidget):
         self.table.doubleClicked.connect(lambda idx: self.open_game(self._gid(idx.row())))
         hh = self.table.horizontalHeader()
         hh.setSectionResizeMode(QHeaderView.ResizeToContents)
-        hh.setSectionResizeMode(7, QHeaderView.Stretch)
+        hh.setSectionResizeMode(self.OPENING, QHeaderView.ResizeMode.Stretch)
         lay.addWidget(self.table, 1)
-        tip = QLabel("Double-click a game to open it. Right-click to copy or export it, set your side, analyse again "
-                     "or delete.")
+        tip = QLabel("Double-click a game to open it. Right-click to leave it out of training, set your side, copy, "
+                     "export or delete.")
         tip.setObjectName("muted")
         lay.addWidget(tip)
 
@@ -166,9 +177,9 @@ class GamesTab(QWidget):
 
     def refresh(self) -> None:
         con = db.db()
-        q = "SELECT * FROM games"
-        params: list = []
-        where = []
+        sc = scope.Scope.load(con)
+        shown, params = sc.visible("")  # a source that's off: its games are hidden
+        where = [shown]
         if self.filter.currentIndex() > 0:
             where.append("time_class=?")
             params.append(self.filter.currentText())
@@ -176,10 +187,12 @@ class GamesTab(QWidget):
         if s:
             where.append("(opponent LIKE ? OR opening LIKE ? OR white LIKE ? OR black LIKE ?)")
             params += [f"%{s}%"] * 4
-        if where:
-            q += " WHERE " + " AND ".join(where)
-        q += " ORDER BY date DESC, end_time DESC, id DESC"
-        rows = con.execute(q, params).fetchall()
+        rows = con.execute(f"SELECT * FROM games WHERE {' AND '.join(where)} "
+                           "ORDER BY date DESC, end_time DESC, id DESC", params).fetchall()
+        reasons = {g["id"]: sc.reason(g) for g in rows}
+        show = self.show_combo.currentIndex()
+        if show:
+            rows = [g for g in rows if (reasons[g["id"]] is None) == (show == 1)]
         self.table.setSortingEnabled(False)
         self.table.setRowCount(len(rows))
         for r, g in enumerate(rows):
@@ -187,24 +200,69 @@ class GamesTab(QWidget):
             date.setData(Qt.UserRole, g["id"])
             side = {"white": "White", "black": "Black"}.get(g["user_color"], "?")
             opp = g["opponent"] or f"{g['white']} – {g['black']}"
+            why = reasons[g["id"]]
             result = QTableWidgetItem(RESULT_TEXT.get(g["user_result"], g["result"]))
-            result.setForeground(QColor(RESULT_COLOR.get(g["user_result"], theme.TEXT_2)))
             acc = num_item(g["accuracy"], f"{g['accuracy']:.0f}%" if g["accuracy"] is not None else None)
-            status = "Analysed" if g["analyzed"] else "Not analysed"
             if g["user_color"] is None:
-                status += " · set your side"
+                status = ("Analysed" if g["analyzed"] else "Not analysed") + " · set your side"
+            elif why is not None:
+                status = why
+            else:
+                status = "Analysed" if g["analyzed"] else "Not analysed"
             items = [date, QTableWidgetItem(side), QTableWidgetItem(opp), num_item(g["opp_elo"]),
-                     num_item(g["user_elo"]), result, QTableWidgetItem(g["time_class"] or ""),
+                     num_item(g["user_elo"]), result,
+                     QTableWidgetItem(scope.ORIGIN_NAMES.get(g["origin"] or "otb", "")),
+                     QTableWidgetItem(g["clock"] or "–"), QTableWidgetItem(g["time_class"] or ""),
                      QTableWidgetItem(g["opening"] or ""), acc,
                      num_item(g["n_inacc"]), num_item(g["n_mistakes"]), num_item(g["n_blunders"]),
                      QTableWidgetItem(status)]
-            if g["n_blunders"]:
-                items[11].setForeground(QColor(theme.CRITICAL))
+            if why is not None:  # dimmed: it doesn't count for training
+                for it in items:
+                    it.setForeground(QColor(theme.TEXT_2))
+                items[-1].setToolTip("Doesn't count for training. Plan › Games that count sets which games do; "
+                                     "right-click to leave a game out or count it again.")
+            else:
+                result.setForeground(QColor(RESULT_COLOR.get(g["user_result"], theme.TEXT_2)))
+                if g["n_blunders"]:
+                    items[self.BLUNDERS].setForeground(QColor(theme.CRITICAL))
             for c, it in enumerate(items):
                 self.table.setItem(r, c, it)
         self.table.setSortingEnabled(True)
-        total = con.execute("SELECT COUNT(*), SUM(analyzed) FROM games").fetchone()
-        self.count.setText(f"{total[0]} games, {total[1] or 0} analysed")
+        self._count_text(con, sc)
+        self._sync_tip(sc)
+
+    def _count_text(self, con, sc: scope.Scope) -> None:
+        shown, params = sc.visible("")
+        total = con.execute(f"SELECT COUNT(*) FROM games WHERE {shown}", params).fetchone()[0]
+        cond, cparams = sc.where("")
+        counting = con.execute(f"SELECT COUNT(*) FROM games WHERE {cond}", cparams).fetchone()[0]
+        text = f"{total} game{'s' if total != 1 else ''}"
+        if counting == total:
+            text += ", all count for training"
+        else:
+            text += f", {counting} count for training, {total - counting} don't (dimmed)"
+        for origin in scope.ORIGINS:
+            if not sc.use[origin]:
+                n = con.execute("SELECT COUNT(*) FROM games WHERE COALESCE(origin, 'otb')=?", (origin,)).fetchone()[0]
+                if n:
+                    name = scope.ORIGIN_NAMES[origin]
+                    what = f"{n} {name} game{'s' if n != 1 else ''}" if origin != "otb" else \
+                        f"{n} over-the-board game{'s' if n != 1 else ''}"
+                    text += (f" · {what} hidden: {name if origin != 'otb' else 'Over the board'} is off in "
+                             f"<a href='settings' style='color:{theme.ACCENT_TEXT}'>Settings</a>")
+        self.count.setText(text)
+        for i, label in enumerate(self.SHOW):
+            n = {0: total, 1: counting, 2: total - counting}[i]
+            self.show_combo.setItemText(i, label if i == 0 else f"{label} ({n})")
+
+    def _sync_tip(self, sc: scope.Scope) -> None:
+        online = [scope.ORIGIN_NAMES[o] for o in ("chess.com", "lichess") if sc.use[o]]
+        off = [scope.ORIGIN_NAMES[o] for o in ("chess.com", "lichess") if not sc.use[o]]
+        tip = f"Fetches your new games from {' and '.join(online)}." if online else \
+            "chess.com and Lichess are both off in Settings."
+        if online and off:
+            tip += f" {' and '.join(off)} is off in Settings."
+        self.b_sync.setToolTip(tip)
 
     # ------------------------------------------------------------------ import
     def _import(self, text: str, forced: str | None, source: str) -> None:
@@ -218,11 +276,16 @@ class GamesTab(QWidget):
                     "or right-click the game and choose which side you played.")
         if not new and not dupes:
             msg = "No games found in that text. Check that it's PGN."
+        counting = scope.counting_ids(con, new)
+        if len(counting) < len(new):
+            n = len(new) - len(counting)
+            msg += (f"\n\n{n} of them don't count for training (Plan › Games that count), so they aren't analysed "
+                    "automatically. Right-click one and choose Analyse again to analyse it anyway.")
         QMessageBox.information(self, "Import", msg)
         self.refresh()
         self.dataChanged.emit()
-        if new and db.get("auto_analyze") == "1":
-            self.analyseRequested.emit(new)
+        if counting and db.get("auto_analyze") == "1":
+            self.analyseRequested.emit(counting)
 
     def _paste(self) -> None:
         dlg = PasteDialog(self)
@@ -236,11 +299,18 @@ class GamesTab(QWidget):
                 self._import(f.read(), None, "file")
 
     def _analyse_new(self) -> None:
-        ids = [r[0] for r in db.db().execute("SELECT id FROM games WHERE analyzed=0 ORDER BY date DESC")]
+        con = db.db()
+        cond, params = scope.where(con)
+        ids = [r[0] for r in con.execute(f"SELECT g.id FROM games g WHERE g.analyzed=0 AND {cond} "
+                                         "ORDER BY g.date DESC", params)]
         if ids:
             self.analyseRequested.emit(ids)
-        else:
-            QMessageBox.information(self, "Analyse", "All games are analysed already.")
+            return
+        shown, sparams = scope.Scope.load(con).visible("")
+        other = con.execute(f"SELECT COUNT(*) FROM games WHERE analyzed=0 AND {shown}", sparams).fetchone()[0]
+        QMessageBox.information(self, "Analyse", "All games that count are analysed already." + (
+            f" {other} game{'s' if other != 1 else ''} that don't count aren't: right-click one and choose Analyse "
+            "again to analyse it anyway." if other else ""))
 
     # ------------------------------------------------------------------ menu
     def _menu(self, pos) -> None:
@@ -248,9 +318,15 @@ class GamesTab(QWidget):
         if not rows:
             return
         ids = [self._gid(r) for r in rows]
+        con = db.db()
+        marks = ",".join("?" * len(ids))
+        left_out = {r[0] for r in con.execute(f"SELECT id FROM games WHERE id IN ({marks}) AND excluded=1", ids)}
         m = QMenu(self)
         a_open = m.addAction("Open")
         a_an = m.addAction("Analyse again")
+        m.addSeparator()
+        a_out = m.addAction("Leave out of training") if len(left_out) < len(ids) else None
+        a_in = m.addAction("Count it again" if len(ids) == 1 else "Count them again") if left_out else None
         m.addSeparator()
         a_w = m.addAction("I was White")
         a_b = m.addAction("I was Black")
@@ -262,8 +338,11 @@ class GamesTab(QWidget):
         a_web = m.addAction("Open on website")
         a_del = m.addAction(f"Delete {len(ids)} game(s)")
         act = m.exec(self.table.viewport().mapToGlobal(pos))
-        con = db.db()
-        if act == a_open:
+        if act is None:
+            return
+        if act in (a_out, a_in):
+            self.set_left_out(ids, act is a_out)
+        elif act == a_open:
             self.open_game(ids[0])
         elif act == a_copy:
             self._flush_notes()
@@ -295,6 +374,28 @@ class GamesTab(QWidget):
             self.undoable.emit(f"Deleted {n} game{'s' if n != 1 else ''} and {'their' if n != 1 else 'its'} "
                                "drill cards.", restore)
 
+    def set_left_out(self, ids: list[int], out: bool) -> None:
+        """Leave games out of training (or count them again). Their drill cards pause; nothing is deleted."""
+        con = db.db()
+        marks = ",".join("?" * len(ids))
+        before = {r[0]: r[1] for r in con.execute(f"SELECT id, excluded FROM games WHERE id IN ({marks})", ids)}
+        con.execute(f"UPDATE games SET excluded=? WHERE id IN ({marks})", [1 if out else None, *ids])
+        con.commit()
+        self.refresh()
+        self.dataChanged.emit()
+        n = len(ids)
+        games = "the game" if n == 1 else f"{n} games"
+
+        def undo() -> None:
+            c = db.db()
+            for gid, value in before.items():
+                c.execute("UPDATE games SET excluded=? WHERE id=?", (value, gid))
+            c.commit()
+            self.refresh()
+            self.dataChanged.emit()
+        self.undoable.emit(f"Left {games} out of training. {'Its' if n == 1 else 'Their'} drill cards are paused."
+                           if out else f"{games[0].upper()}{games[1:]} count{'s' if n == 1 else ''} again.", undo)
+
     def paste_pgn(self) -> None:
         self._paste()
 
@@ -306,7 +407,8 @@ class GamesTab(QWidget):
         return [self._gid(r) for r in range(self.table.rowCount())]
 
     def _filter_text(self) -> str:
-        bits = [self.filter.currentText()] if self.filter.currentIndex() > 0 else []
+        bits = [self.SHOW[self.show_combo.currentIndex()].lower()] if self.show_combo.currentIndex() > 0 else []
+        bits += [self.filter.currentText()] if self.filter.currentIndex() > 0 else []
         if self.search.text().strip():
             bits.append(f"search “{self.search.text().strip()}”")
         return " · ".join(bits)

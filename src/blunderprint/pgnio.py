@@ -136,9 +136,12 @@ def record(game: chess.pgn.Game, names: list[str], source: str, url: str | None 
     welo, belo = _int(h.get("WhiteElo")), _int(h.get("BlackElo"))
     tc = h.get("TimeControl")
     exporter = chess.pgn.StringExporter(headers=True, variations=False, comments=True)
+    from .scope import clock_label, origin_of  # late import: scope reads this module's base_and_inc
     return {
         "hash": key,
         "source": source,
+        "origin": origin_of(source, url, h.get("Site")),
+        "clock": clock_label(tc),
         "url": url,
         "date": date,
         "end_time": h.get("EndTime") or h.get("UTCTime") or "",
@@ -164,7 +167,7 @@ def record(game: chess.pgn.Game, names: list[str], source: str, url: str | None 
 COLUMNS = [
     "hash", "source", "url", "date", "end_time", "white", "black", "user_color", "result",
     "user_result", "user_elo", "opp_elo", "opponent", "time_control", "time_class", "eco",
-    "opening", "termination", "plies", "pgn", "imported_at",
+    "opening", "termination", "plies", "pgn", "imported_at", "origin", "clock",
 ]
 
 

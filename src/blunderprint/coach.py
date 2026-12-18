@@ -22,7 +22,7 @@ import time
 from collections import Counter, defaultdict
 from collections.abc import Callable
 
-from . import db, human, plan, stats
+from . import db, human, plan, scope, stats
 
 MODEL = "claude-opus-5-5"
 BETAS = ["server-side-fallback-2026-07-01"]  # retry on a fallback model if a request is declined
@@ -147,6 +147,13 @@ def snapshot(con: sqlite3.Connection) -> str:
             out.append(f"- Phase {r['phase']} {mark} {r['title']}")
 
     _plan_and_log(con, out, today)
+    sc = scope.Scope.load(con)
+    _section(out, "Which games this data covers")
+    if sc.everything() and len(sc.used()) == len(scope.ORIGINS):
+        out.append("Every imported game the player played.")
+    else:
+        out.append(f"Only the games the player chose to train on: {sc.describe()}. Games outside that (other clocks, "
+                   "sites switched off, games left out by hand) are not in the numbers below.")
     games = stats.user_games(con)
     _ratings(games, out, today)
     _results(games, out)
@@ -315,10 +322,11 @@ def _openings(analysed, out: list[str]) -> None:
 
 
 def _drill(con, out: list[str]) -> None:
-    r = con.execute("""SELECT COUNT(*) n, COALESCE(SUM(d.attempts), 0) a, COALESCE(SUM(d.successes), 0) s,
+    cond, params = scope.where(con)
+    r = con.execute(f"""SELECT COUNT(*) n, COALESCE(SUM(d.attempts), 0) a, COALESCE(SUM(d.successes), 0) s,
                               COALESCE(SUM(CASE WHEN d.due <= ? THEN 1 ELSE 0 END), 0) due
-                       FROM drill d JOIN games g ON g.id = d.game_id WHERE g.user_color IS NOT NULL""",
-                    (dt.date.today().isoformat(),)).fetchone()
+                       FROM drill d JOIN games g ON g.id = d.game_id WHERE {cond}""",
+                    (dt.date.today().isoformat(), *params)).fetchone()
     _section(out, "Own-mistakes drill (spaced repetition; missed puzzles are listed with the puzzles)")
     if not r["n"]:
         out.append("No cards yet.")
@@ -834,7 +842,8 @@ def text_of(content) -> str:
 # ---------------------------------------------------------------------------------------------- storage
 
 def analysed_count(con: sqlite3.Connection) -> int:
-    return con.execute("SELECT COUNT(*) FROM games WHERE analyzed=1 AND user_color IS NOT NULL").fetchone()[0]
+    cond, params = scope.where(con)
+    return con.execute(f"SELECT COUNT(*) FROM games g WHERE g.analyzed=1 AND {cond}", params).fetchone()[0]
 
 
 def save_review(con: sqlite3.Connection, review: dict, cost: float, model: str, games_analysed: int) -> int:

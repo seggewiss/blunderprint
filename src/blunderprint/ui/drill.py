@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import analysis, coach, db, explain, human, lichess, plan, puzzles, srs
+from .. import analysis, coach, db, explain, human, lichess, plan, puzzles, scope, srs
 from . import theme
 from .board import BEST_ARROW, INFO_ARROW, PLAYED_ARROW, Arrow, BoardWidget
 from .charts import card
@@ -317,16 +317,16 @@ class DrillTab(QWidget):
         filt = self.category.currentText() if self.category.currentIndex() > 0 else None
         cards: list[dict] = []
         if filt != PUZZLE_FILTER:
-            q = """SELECT d.*, m.fen_before, m.san, m.uci, m.best_uci, m.best_san, m.best_line, m.reply_line,
+            cond, params = scope.where(con)  # cards of games that don't count are paused
+            q = f"""SELECT d.*, m.fen_before, m.san, m.uci, m.best_uci, m.best_san, m.best_line, m.reply_line,
                           m.eval_before, m.eval_after, m.judgement, COALESCE(m.user_category, m.category) AS cat,
                           m.category AS auto_cat, m.user_category, m.color,
                           g.date, g.opponent, g.white, g.black, g.time_class
                    FROM drill d JOIN moves m ON m.game_id = d.game_id AND m.ply = d.ply
                    JOIN games g ON g.id = d.game_id
-                   WHERE g.user_color IS NOT NULL AND d.suspended IS NULL"""
+                   WHERE {cond} AND d.suspended IS NULL"""
             if self.level is not None:
                 q += f" AND NOT {human.SET_ASIDE}"
-            params: list = []
             if not self.all_cards.isChecked():
                 q += " AND d.due <= ?"
                 params.append(db.today())

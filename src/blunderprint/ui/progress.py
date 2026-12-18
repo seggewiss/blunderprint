@@ -1,14 +1,19 @@
 """Progress: rating, accuracy and blunder trends, recurring mistake types, openings."""
 from __future__ import annotations
 
+from html import escape
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
+    QFrame,
     QGridLayout,
     QHBoxLayout,
     QHeaderView,
+    QLabel,
+    QPushButton,
     QScrollArea,
     QTableWidget,
     QTableWidgetItem,
@@ -16,7 +21,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import db, plan, stats
+from .. import db, plan, scope, stats
 from . import theme
 from .charts import HBarChart, LineChart, StatTile, card
 from .games import move_label, num_item
@@ -26,6 +31,7 @@ RANGES = [("Last 20 games", 20), ("Last 50 games", 50), ("Last 100 games", 100),
 
 class ProgressTab(QWidget):
     openGame = Signal(int, int)
+    openScope = Signal()  # Plan › Games that count
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -39,6 +45,23 @@ class ProgressTab(QWidget):
         lay = QVBoxLayout(body)
         lay.setContentsMargins(24, 16, 24, 24)
         lay.setSpacing(16)
+
+        line = QFrame()
+        line.setObjectName("accentCard")
+        ll = QHBoxLayout(line)
+        ll.setContentsMargins(16, 10, 16, 10)
+        ll.setSpacing(12)
+        self.scope_text = QLabel()
+        self.scope_text.setWordWrap(True)
+        self.scope_text.setTextFormat(Qt.TextFormat.RichText)
+        self.scope_text.setStyleSheet("background: transparent;")
+        change = QPushButton("Change in Plan")
+        change.setObjectName("flat")
+        change.setStyleSheet("font-weight: 600;")
+        change.clicked.connect(self.openScope.emit)
+        ll.addWidget(self.scope_text, 1)
+        ll.addWidget(change)
+        lay.addWidget(line)
 
         filters = QHBoxLayout()
         self.tc = QComboBox()
@@ -63,7 +86,7 @@ class ProgressTab(QWidget):
 
         grid = QGridLayout()
         grid.setSpacing(16)
-        c, l = card("Rating over time", "Your rating after each game, per time control")
+        c, l = card("Rating over time", "Your rating after each game that counts, per time control")
         self.rating = LineChart(min_height=230)
         l.addWidget(self.rating)
         grid.addWidget(c, 0, 0)
@@ -75,7 +98,8 @@ class ProgressTab(QWidget):
         self.accuracy = LineChart(min_height=230, y_suffix="%")
         l.addWidget(self.accuracy)
         grid.addWidget(c, 1, 0)
-        c, l = card("Your mistake types", "Mistakes and blunders by category. Your training focus comes from this.")
+        c, l = card("Your mistake types", "Mistakes and blunders in the games that count. Your training focus comes "
+                                          "from this.")
         self.cats = HBarChart()
         l.addWidget(self.cats)
         l.addStretch(1)
@@ -130,6 +154,8 @@ class ProgressTab(QWidget):
     # ------------------------------------------------------------------ data
     def refresh(self) -> None:
         con = db.db()
+        head, rest = scope.summary(con)
+        self.scope_text.setText(f"<b>{escape(head)}</b> <span style='color:{theme.TEXT_2}'>{escape(rest)}</span>")
         tc = "all" if self.tc.currentIndex() == 0 else self.tc.currentText()
         last = RANGES[self.range.currentIndex()][1]
         games = stats.user_games(con, tc, last)
