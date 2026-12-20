@@ -405,6 +405,7 @@ DEFAULTS = {
     "drill_daily_limit": "30",  # most drill cards on one day; 0 = no limit
     "week_goal": "",            # minutes per week; empty = what the weekly plan adds up to
     "backup_keep": "14",        # daily backups kept (backup.py)
+    "keep_awake": "1",          # Settings › Screen lock: keep the screen on while the app is open (awake.py)
 }
 
 
