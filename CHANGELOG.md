@@ -24,6 +24,9 @@ All notable changes to Blunderprint are listed here. The format follows
 - *Leave out of training* and *Count it again* in the Games list's right-click menu, for single games such as a
   bullet game played for fun.
 - *Sync when the app starts* in Settings (off by default).
+- *Settings › Screen lock*: while Blunderprint is open, Windows doesn't lock the PC or turn the screen off on its
+  own, so it no longer locks in the middle of a puzzle or a game on the Pegasus. On from the start; untick it to
+  get Windows' usual lock back at once. Closing the app ends it too. Windows only for now.
 - The Games list has *From* and *Clock* columns, and a *Show* menu for all games, the games that count or the
   others. Games that don't count are dimmed, with the reason in *Status*. Progress says above its charts which
   games it counts.

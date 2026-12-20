@@ -91,6 +91,8 @@ QLabel#badgeMuted {{ background: {SURFACE_2}; color: {TEXT_2}; border-radius: 9p
     font-size: 8.5pt; font-weight: 600; }}
 QLabel#badgeGood {{ background: {GOOD_SOFT}; color: {GOOD_TEXT}; border-radius: 9px; padding: 1px 8px;
     font-size: 8.5pt; font-weight: 600; }}
+QLabel#badgeCritical {{ background: {CRITICAL_SOFT}; color: {CRITICAL_TEXT}; border-radius: 9px; padding: 1px 8px;
+    font-size: 8.5pt; font-weight: 600; }}
 QLabel#kicker {{ color: {ACCENT_TEXT}; font-size: 9pt; font-weight: 600; }}
 QPushButton#segment {{ background: transparent; border: 1px solid {BORDER_STRONG}; border-radius: 8px;
     padding: 7px 14px; color: {TEXT_2}; }}

@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import __version__, analysis, backup, coach, db, export, human, lichess, scope, srs
+from .. import __version__, analysis, awake, backup, coach, db, export, human, lichess, scope, srs
 from . import theme
 from .charts import card
 from .eboard_link import available as eboard_available
@@ -223,6 +223,36 @@ class SettingsTab(QWidget):
         self._sections.append(("Electronic board", c))
         # A bound method, not a lambda: Qt drops the connection when this tab is destroyed (the controller lives on)
         eboard_controller().status.connect(self._eboard_status_changed)
+
+        c, l = card("Screen lock", "Windows locks this PC after a time without keyboard or mouse input. Moves on the "
+                                   "Pegasus aren't input to Windows, so without this the PC can lock in the middle of a "
+                                   "puzzle or a game.")
+        self.awake_card = c
+        self.keep_awake = QCheckBox("Keep the screen on and the PC unlocked while Blunderprint is open")
+        self.keep_awake.clicked.connect(self._keep_awake_clicked)
+        l.addWidget(self.keep_awake)
+        under_box = 28  # under the box's text: the 18 px box, its border and the 8 px gap (theme.py)
+        awake_help = QLabel("Also when the app is minimized. While it's open, Windows doesn't lock the PC or turn the "
+                            "screen off on its own: lock it with Windows+L when you leave, or close the app. The lid "
+                            "and the power button still put it to sleep.")
+        awake_help.setObjectName("muted")
+        awake_help.setWordWrap(True)
+        awake_help.setContentsMargins(under_box, 0, 0, 0)
+        l.addWidget(awake_help)
+        self.awake_row = QWidget()
+        row = QHBoxLayout(self.awake_row)
+        row.setContentsMargins(under_box, 0, 0, 0)
+        row.setSpacing(10)
+        self.awake_badge = QLabel()
+        row.addWidget(self.awake_badge, 0, Qt.AlignmentFlag.AlignTop)
+        self.awake_text = QLabel()
+        self.awake_text.setObjectName("muted")
+        self.awake_text.setWordWrap(True)
+        self.awake_text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        row.addWidget(self.awake_text, 1)
+        l.addWidget(self.awake_row)
+        root.addWidget(c)
+        self._sections.append(("Screen lock: keep the PC unlocked", c))
 
         c, l = card("Engine and analysis")
         f = QFormLayout()
@@ -453,6 +483,8 @@ class SettingsTab(QWidget):
         self.human_level.setCurrentIndex(max(0, self.human_level.findData(db.get("human_level"))))
         self._human_status()
         self._eboard_status()
+        self.keep_awake.setChecked(db.get("keep_awake") == "1")
+        self.awake_status()
         self.about.setPlainText(db.get("coach_about"))
         self.coach_auto.setChecked(db.get("coach_auto") == "1")
         self._loading = True  # showing the stored choice, not a new one
@@ -552,6 +584,34 @@ class SettingsTab(QWidget):
             self._sources_text()
             self.changed.emit()
         self.undoable.emit(f"Deleted {len(ids)} {name} game{'s' if len(ids) != 1 else ''}.", undo)
+
+    # ------------------------------------------------------------------ screen lock
+    def _keep_awake_clicked(self, on: bool) -> None:
+        """Takes effect at once, without Save settings."""
+        db.put("keep_awake", "1" if on else "0")
+        awake.request().follow(on)
+        self.awake_status()
+
+    def awake_status(self) -> None:
+        """A line under the box only when something is wrong: Windows refused, or this isn't Windows."""
+        if not awake.supported():
+            self.keep_awake.setChecked(False)
+            self.keep_awake.setEnabled(False)
+            badge, name = "Windows only", "badgeMuted"
+            text = "This works on Windows only for now. Here the computer locks after its usual time."
+        elif self.keep_awake.isChecked() and awake.request().error is not None:
+            badge, name = "Didn't work", "badgeCritical"
+            text = ("Windows didn't let Blunderprint keep the screen on, so the PC may lock as usual. Restart the app "
+                    f"to try again. (Windows error {awake.request().error})")
+        else:
+            self.awake_row.hide()
+            return
+        self.awake_badge.setText(badge)
+        self.awake_badge.setObjectName(name)
+        self.awake_badge.style().unpolish(self.awake_badge)  # the new object name's style from theme.py
+        self.awake_badge.style().polish(self.awake_badge)
+        self.awake_text.setText(text)
+        self.awake_row.show()
 
     def _engine_status(self) -> None:
         found = analysis.find_engine(self.engine.text().strip())
@@ -918,6 +978,7 @@ class SettingsTab(QWidget):
         except Exception as exc:
             QMessageBox.warning(self, "Restore", f"Couldn't restore that file: {exc}")
             return
+        awake.request().follow(db.get("keep_awake") == "1")  # the backup's Screen lock choice
         self.refresh()
         self.changed.emit()
         QMessageBox.information(self, "Restore", f"Restored {name}. How things were before is saved as "

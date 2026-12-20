@@ -1,4 +1,5 @@
-"""Shared fixtures. Every test runs against a fresh data folder and can't reach Lichess by accident."""
+"""Shared fixtures. Every test runs against a fresh data folder, can't reach Lichess by accident and can't keep the PC
+awake."""
 from __future__ import annotations
 
 import os
@@ -15,7 +16,52 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 if os.name == "nt":
     os.environ.setdefault("QT_QPA_FONTDIR", r"C:\Windows\Fonts")  # offscreen Qt draws boxes without it
 
-from blunderprint import db
+from blunderprint import awake, db
+
+
+class FakePower:
+    """Stands in for Windows' power requests (awake.py): which kinds are set, which handles are open."""
+
+    def __init__(self) -> None:
+        self.kinds: set[int] = set()
+        self.open: set[int] = set()
+        self.created = 0
+        self.reason = ""
+        self.refuse: str | None = None  # "create", or "set" (the second kind, after the display is set)
+        self.error = 5  # ERROR_ACCESS_DENIED
+
+    def create(self, reason: str) -> int | None:
+        if self.refuse == "create":
+            return None
+        self.created += 1
+        self.reason = reason
+        self.open.add(self.created)
+        return self.created
+
+    def set(self, handle: int, kind: int) -> bool:
+        if self.refuse == "set" and self.kinds:
+            return False
+        self.kinds.add(kind)
+        return True
+
+    def clear(self, handle: int, kind: int) -> bool:
+        self.kinds.discard(kind)
+        return True
+
+    def close(self, handle: int) -> None:
+        self.open.discard(handle)
+
+    def last_error(self) -> int:
+        return self.error
+
+
+@pytest.fixture(autouse=True)
+def power(monkeypatch: pytest.MonkeyPatch) -> FakePower:
+    """Every test acts as on Windows, with a stand-in for its power requests: no test keeps the PC awake."""
+    fake = FakePower()
+    monkeypatch.setattr(awake, "supported", lambda: True)
+    monkeypatch.setattr(awake, "_request", awake.KeepAwake(lambda: fake))
+    return fake
 
 
 @pytest.fixture(autouse=True)

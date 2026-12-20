@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import __version__, backup, coach, db, lichess, puzzles, scope, srs, stats
+from .. import __version__, awake, backup, coach, db, lichess, puzzles, scope, srs, stats
 from . import theme
 from .coach_tab import CoachTab
 from .drill import DrillTab
@@ -203,6 +203,7 @@ class MainWindow(QMainWindow):
         self._midnight = QTimer(self)
         self._midnight.timeout.connect(self._check_day)
         self._midnight.start(60_000)
+        self._keep_awake()
         self.go(self.today)
 
         pending = self._counting([r[0] for r in db.db().execute(
@@ -384,6 +385,16 @@ class MainWindow(QMainWindow):
     def _open_setting(self, section: QWidget) -> None:
         self.go(self.settings)
         self.settings.show_section(section)
+
+    def _keep_awake(self) -> None:
+        """Settings › Screen lock: hold the screen on from the start, until the app closes. Says so once when Windows
+        refuses; the card in Settings keeps saying it."""
+        if db.get("keep_awake") != "1" or not awake.supported() or awake.request().hold():
+            return
+        QTimer.singleShot(1500, lambda: self.toast.show_message(
+            "Windows didn't let Blunderprint keep the screen on, so the PC may lock while the app is open. Details in "
+            "Settings › Screen lock.", seconds=15,
+            action=("Open Settings", lambda: self._open_setting(self.settings.awake_card))))
 
     def _paste_pgn(self) -> None:
         self.go(self.games)
@@ -665,6 +676,7 @@ class MainWindow(QMainWindow):
         self.coach.shutdown()
         self.settings.shutdown()
         eboard_controller().shutdown()
+        awake.request().release()  # Windows gets its own screen lock back
         super().closeEvent(e)
 
 

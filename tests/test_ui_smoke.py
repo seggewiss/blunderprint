@@ -560,6 +560,50 @@ def test_settings_training_backup_and_sections(window):
     assert "Backups and export" in names
 
 
+def test_screen_lock_held_while_the_app_is_open(window, power):
+    assert power.kinds == {0, 1}  # ticked from the start: display and system, until the app closes
+    s = window.settings
+    window.go(s)
+    assert s.keep_awake.isChecked() and s.keep_awake.isEnabled() and s.awake_row.isHidden()
+    s.keep_awake.click()  # takes effect at once, without Save settings
+    assert db.get("keep_awake") == "0" and power.kinds == set()
+    s.keep_awake.click()
+    assert db.get("keep_awake") == "1" and power.kinds == {0, 1}
+    window.close()
+    assert power.kinds == set() and power.open == set()
+
+
+def test_screen_lock_refused_says_so_once_and_in_settings(window, power, qtbot):
+    from blunderprint import awake
+
+    awake.request().release()
+    power.refuse = "create"
+    window._keep_awake()  # as at the start
+    qtbot.waitUntil(window.toast.isVisible, timeout=3000)
+    assert window.toast.label.text() == ("Windows didn't let Blunderprint keep the screen on, so the PC may lock while "
+                                         "the app is open. Details in Settings › Screen lock.")
+    assert window.toast.action_btn.text() == "Open Settings"
+    window.toast.action_btn.click()
+    s = window.settings
+    assert window.current() is s
+    assert s.keep_awake.isChecked() and s.awake_badge.text() == "Didn't work"
+    assert s.awake_text.text() == ("Windows didn't let Blunderprint keep the screen on, so the PC may lock as usual. "
+                                   "Restart the app to try again. (Windows error 5)")
+    s.keep_awake.click()  # unticked: nothing wrong any more
+    assert s.awake_row.isHidden()
+
+
+def test_screen_lock_on_other_systems(window, power, monkeypatch):
+    from blunderprint import awake
+
+    monkeypatch.setattr(awake, "supported", lambda: False)
+    s = window.settings
+    window.go(s)
+    assert not s.keep_awake.isChecked() and not s.keep_awake.isEnabled()
+    assert s.awake_badge.text() == "Windows only"
+    assert s.awake_text.text() == "This works on Windows only for now. Here the computer locks after its usual time."
+
+
 def test_games_that_count_in_games_plan_settings_and_progress(window, qtbot, monkeypatch):
     from PySide6.QtWidgets import QMessageBox, QPushButton
     from tests.test_scope import CHESSCOM, LICHESS_BULLET, LICHESS_RAPID, OTB
