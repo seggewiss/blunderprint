@@ -30,12 +30,13 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__, analysis, awake, backup, coach, db, export, human, lichess, scope, srs, sync
+from ..sync_words import when
 from . import theme
 from .charts import card
 from .eboard_link import available as eboard_available
 from .eboard_link import controller as eboard_controller
 from .export_dialog import ExportDialog, all_games_scope
-from .sync_card import SyncCard, when
+from .sync_card import SyncCard
 from .sync_link import SyncLink
 
 SOURCES_INTRO = ("Sync games fetches every source that's on. A source that's off isn't synced, and its games are hidden "

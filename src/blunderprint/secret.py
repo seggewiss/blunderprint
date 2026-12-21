@@ -2,7 +2,8 @@
 
 Windows: encrypted with DPAPI, so only this Windows user on this PC can read them back; the database stores the
 ciphertext. Other systems: the secret goes into the system keyring (Keychain, Secret Service, KWallet) through the
-optional `keyring` package, and the database stores only a reference to it.
+optional `keyring` package, and the database stores only a reference to it. The phone passes its Android keystore
+to `use_store`, and the secrets go there.
 """
 from __future__ import annotations
 
@@ -10,12 +11,14 @@ import base64
 import ctypes
 import os
 import uuid
+from typing import Any
 
 # Unchanged since the app was called Chess Trainer: secrets saved by earlier versions must still decrypt.
 _ENTROPY = b"ChessTrainer AI coach"
 _UI_FORBIDDEN = 0x1
 _KEYRING_SERVICE = "Blunderprint"
 _KEYRING_PREFIX = "keyring:"
+_store: Any = None  # the phone's keystore, once use_store was called
 
 
 def _api():
@@ -63,7 +66,18 @@ def _keyring():
     return keyring
 
 
+def use_store(store: Any) -> None:
+    """Secrets go to `store` from now on: an object with keyring's set_password(service, name, text) and
+    get_password(service, name). The phone passes its Android keystore."""
+    global _store
+    _store = store
+
+
 def protect(text: str) -> str:
+    if _store is not None:
+        ref = uuid.uuid4().hex
+        _store.set_password(_KEYRING_SERVICE, ref, text)
+        return _KEYRING_PREFIX + ref
     if os.name == "nt":
         return base64.b64encode(_run("CryptProtectData", text.encode("utf-8"), "Blunderprint")).decode("ascii")
     ref = uuid.uuid4().hex
@@ -73,7 +87,8 @@ def protect(text: str) -> str:
 
 def unprotect(token: str) -> str:
     if token.startswith(_KEYRING_PREFIX):
-        value = _keyring().get_password(_KEYRING_SERVICE, token[len(_KEYRING_PREFIX):])
+        store = _store if _store is not None else _keyring()
+        value = store.get_password(_KEYRING_SERVICE, token[len(_KEYRING_PREFIX):])
         if value is None:
             raise RuntimeError("The secret is no longer in the system keyring.")
         return value

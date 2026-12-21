@@ -23,6 +23,9 @@ const BAD_CODES_A_DAY = 20;
 const COPY_NAME = /^\d{4}-\d{2}-\d{2}\.db\.gz$/;
 const TABLE_NAME = /^[a-z_]{1,40}$/;
 const KEYS_A_QUERY = 90; // D1 binds at most 100 values a query
+const OPEN_CODES = 5; // setup codes not used yet, at most
+const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no 0/O or 1/I to mix up (backend/setup.mjs uses the same)
+const SEEN_EVERY = 5 * 60_000; // how stale a device's "seen" may get (each update is a row written)
 
 class Fail extends Error {
   status: number;
@@ -85,7 +88,7 @@ async function signedIn(request: Request, env: Env, now: number): Promise<Device
   const found = await env.DB.prepare("SELECT id, seen FROM devices WHERE token = ?").bind(await sha256(token))
     .first<Device>();
   if (!found) throw new Fail(401, "auth", "This device was removed from your backend. Connect it again with a new setup code.");
-  if (now - found.seen > HOUR) await env.DB.prepare("UPDATE devices SET seen = ? WHERE id = ?").bind(now, found.id).run();
+  if (now - found.seen > SEEN_EVERY) await env.DB.prepare("UPDATE devices SET seen = ? WHERE id = ?").bind(now, found.id).run();
   return found;
 }
 
@@ -111,6 +114,21 @@ async function register(request: Request, env: Env, now: number): Promise<Respon
         now, now),
   ]);
   return json({ device: id, token });
+}
+
+async function makeCode(env: Env, now: number): Promise<Response> {
+  const open = await env.DB.prepare("SELECT COUNT(*) AS n FROM codes WHERE expires >= ?").bind(now).first<{ n: number }>();
+  if (Number(open?.n ?? 0) >= OPEN_CODES) {
+    throw new Fail(403, "code", `${OPEN_CODES} setup codes wait to be used already. Use one of them, or try again tomorrow.`);
+  }
+  const code = randomText(8, CODE_ALPHABET); // 256 is a multiple of 32: every letter is as likely
+  await env.DB.prepare("INSERT INTO codes(hash, expires) VALUES (?, ?)").bind(await sha256(code), now + DAY).run();
+  return json({ code, expires: now + DAY });
+}
+
+async function deviceList(env: Env, me: Device): Promise<Record<string, unknown>[]> {
+  const found = await env.DB.prepare("SELECT id, name, platform, created, seen FROM devices ORDER BY created").all<{ id: string }>();
+  return found.results.map((d) => ({ ...d, you: d.id === me.id }));
 }
 
 // ------------------------------------------------------------------ rows
@@ -185,17 +203,21 @@ async function push(request: Request, env: Env, me: Device, now: number): Promis
 async function pull(url: URL, env: Env): Promise<Response> {
   const after = Math.max(0, Number.parseInt(url.searchParams.get("after") ?? "0", 10) || 0);
   const limit = Math.min(PAGE, Math.max(1, Number.parseInt(url.searchParams.get("limit") ?? String(PAGE), 10) || PAGE));
-  const [found, clock] = await env.DB.batch<Record<string, unknown>>([
+  const count = url.searchParams.get("count") === "1";
+  const statements = [
     env.DB.prepare("SELECT t, k, d, q FROM rows WHERE q > ? ORDER BY q LIMIT ?").bind(after, limit + 1),
     env.DB.prepare("SELECT value FROM meta WHERE key = 'hlc'"),
-  ]);
+  ];
+  if (count) statements.push(env.DB.prepare("SELECT COUNT(*) AS n FROM rows WHERE q > ?").bind(after));
+  const [found, clock, tally] = await env.DB.batch<Record<string, unknown>>(statements);
   const rows = found.results as { t: string; k: string; d: string; q: number }[];
   const page = rows.slice(0, limit);
   const last = page.length ? page[page.length - 1].q : after;
   const hlc = Number((clock.results[0] as { value?: string } | undefined)?.value ?? 0);
+  const total = count ? `,"total":${Number((tally.results[0] as { n?: number }).n ?? 0)}` : "";
   // d is JSON already: written into the answer as it is, without parsing it again
   const body = `{"rows":[${page.map((r) => `{"t":${JSON.stringify(r.t)},"k":${JSON.stringify(r.k)},"d":${r.d},"q":${r.q}}`)
-    .join(",")}],"last":${last},"more":${rows.length > limit},"hlc":${hlc}}`;
+    .join(",")}],"last":${last},"more":${rows.length > limit},"hlc":${hlc}${total}}`;
   return new Response(body, { headers: { "Content-Type": "application/json; charset=utf-8" } });
 }
 
@@ -215,15 +237,14 @@ async function copies(env: Env): Promise<Copy[]> {
 }
 
 async function status(env: Env, me: Device, now: number): Promise<Response> {
-  const [devices, library, meta] = await env.DB.batch<Record<string, unknown>>([
-    env.DB.prepare("SELECT id, name, platform, created, seen FROM devices ORDER BY created"),
+  const [library, meta] = await env.DB.batch<Record<string, unknown>>([
     env.DB.prepare("SELECT 1 AS found FROM rows WHERE t = 'games' LIMIT 1"),
     env.DB.prepare("SELECT key, value FROM meta WHERE key IN (?, 'fetch', 'hlc')").bind(`written:${day(now)}`),
   ]);
   const m = Object.fromEntries((meta.results as { key: string; value: string }[]).map((r) => [r.key, r.value]));
   return json({
     device: me.id,
-    devices: (devices.results as { id: string }[]).map((d) => ({ ...d, you: d.id === me.id })),
+    devices: await deviceList(env, me),
     library: library.results.length > 0,
     written_today: Number(m[`written:${day(now)}`] ?? 0),
     fetch: m.fetch ? JSON.parse(m.fetch) : null,
@@ -288,9 +309,11 @@ async function route(request: Request, env: Env, now: number): Promise<Response>
   if (path === "/v1/pull" && method === "GET") return pull(url, env);
   if (path === "/v1/fetch" && method === "POST") return fetchNow(env, now);
   if (path === "/v1/copies" && method === "GET") return json({ copies: await copies(env) });
+  if (path === "/v1/codes" && method === "POST") return makeCode(env, now);
   const copy = /^\/v1\/copies\/([^/]+)$/.exec(path);
   if (copy && method === "PUT") return putCopy(request, env, copy[1], now);
   if (copy && method === "GET") return getCopy(env, copy[1]);
+  if (path === "/v1/devices" && method === "GET") return json({ devices: await deviceList(env, me) });
   const device = /^\/v1\/devices\/([^/]+)$/.exec(path);
   if (device && method === "DELETE") {
     await env.DB.prepare("DELETE FROM devices WHERE id = ?").bind(device[1] === "self" ? me.id : device[1]).run();

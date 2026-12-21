@@ -98,7 +98,7 @@ class FakeRemote(sync.Backend):
             self.server.put(r["t"], r["k"], r, self.device)
         return {"ok": True}
 
-    def pull(self, after: int, limit: int = sync.PAGE) -> dict:
+    def pull(self, after: int, limit: int = sync.PAGE, count: bool = False) -> dict:
         if self.before_pull:
             self.before_pull()
         return self.server.pull(after, limit)

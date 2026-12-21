@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Rounded blue square -->
+    <path
+        android:fillColor="#1f6fc9"
+        android:pathData="M18,0 H90 A18,18 0 0 1 108,18 V90 A18,18 0 0 1 90,108 H18 A18,18 0 0 1 0,90 V18 A18,18 0 0 1 18,0 Z" />
+    <!-- White chess pawn in the middle 66 units: head, body, base -->
+    <path
+        android:fillColor="#ffffff"
+        android:pathData="M43,38 A11,11 0 1 0 65,38 A11,11 0 1 0 43,38 Z" />
+    <path
+        android:fillColor="#ffffff"
+        android:pathData="M46,52 H62 L68,76 H40 Z" />
+    <path
+        android:fillColor="#ffffff"
+        android:pathData="M36,78 H72 V86 H36 Z" />
+</vector>

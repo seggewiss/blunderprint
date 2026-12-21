@@ -8,11 +8,13 @@ import datetime as dt
 import gzip
 import json
 import os
+import re
 import socket
 import sqlite3
 import sys
 import tempfile
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -175,8 +177,9 @@ class Backend:
     def push(self, rows: list[dict]) -> dict:
         return self._call("POST", "push", {"rows": rows})
 
-    def pull(self, after: int, limit: int = PAGE) -> dict:
-        return self._call("GET", f"pull?after={after}&limit={limit}")
+    def pull(self, after: int, limit: int = PAGE, count: bool = False) -> dict:
+        extra = "&count=1" if count else ""  # the answer then has "total": the rows changed after `after`
+        return self._call("GET", f"pull?after={after}&limit={limit}{extra}")
 
     def fetch(self) -> dict:
         """Ask the backend to fetch new games now."""
@@ -193,6 +196,16 @@ class Backend:
 
     def leave(self) -> None:
         self._call("DELETE", "devices/self")
+
+    def make_code(self) -> dict:
+        """A setup code for another device ({"code", "expires"}), made by this connected one."""
+        return self._call("POST", "codes", {})
+
+    def devices(self) -> list[dict]:
+        return self._call("GET", "devices")["devices"]
+
+    def remove(self, device_id: str) -> None:
+        self._call("DELETE", f"devices/{urllib.parse.quote(device_id, safe='')}")
 
 
 def http_error(status: int, body: bytes) -> SyncError:
@@ -581,9 +594,11 @@ def pending(con: sqlite3.Connection) -> int:
     return con.execute("SELECT COUNT(*) FROM (SELECT DISTINCT tbl, key FROM sync_outbox)").fetchone()[0]
 
 
-def run(con: sqlite3.Connection, remote: Backend, progress: Callable[[int, int], None] | None = None) -> Round:
+def run(con: sqlite3.Connection, remote: Backend, progress: Callable[[int, int], None] | None = None,
+        pulled: Callable[[int, int], None] | None = None) -> Round:
     """Push this device's changes, pull everyone else's, import new games. Raises SyncError; whatever wasn't sent
-    stays in the log for the next round."""
+    stays in the log for the next round. `pulled` gets the rows pulled so far and the rows to pull in all (the first
+    page asks the backend to count them)."""
     out = Round()
     first, adopting = _meta(con, "full") == "1", _meta(con, "join") == "1"
     # The first round sends the library at stamp 0, then what changed since connecting at its real time
@@ -592,17 +607,22 @@ def run(con: sqlite3.Connection, remote: Backend, progress: Callable[[int, int],
     con.commit()
 
     after = int(_meta(con, "cursor", "0") or 0)
-    pulled: list[dict] = []
-    hlc = 0
+    rows: list[dict] = []
+    hlc, total, counted = 0, 0, False
     while True:
-        page = remote.pull(after)
-        pulled += page.get("rows") or []
+        ask_count = pulled is not None and not counted
+        page = remote.pull(after, count=True) if ask_count else remote.pull(after)
+        if ask_count:
+            total, counted = int(page.get("total") or 0), True
+        rows += page.get("rows") or []
         after = max(after, int(page.get("last") or 0))
         hlc = max(hlc, int(page.get("hlc") or 0))
+        if pulled is not None:
+            pulled(len(rows), max(total, len(rows)))
         if not page.get("more"):
             break
-    out.pulled = len(pulled)
-    applied = apply(con, pulled, after, hlc, adopting)
+    out.pulled = len(rows)
+    applied = apply(con, rows, after, hlc, adopting)
     if adopting:
         _set_meta(con, "join", 0)
         con.commit()
@@ -630,6 +650,39 @@ def _push(con: sqlite3.Connection, remote: Backend, first: list[dict] | None = N
 
 # ------------------------------------------------------------------ connecting
 
+JOIN_LINK = "blunderprint://join"  # what a device's QR code carries: the backend's address and a setup code
+
+
+def clean_code(code: str) -> str:
+    return code.strip().replace("-", "").replace(" ", "").upper()
+
+
+def shown_code(code: str) -> str:
+    """'ABCD2345' as it's written down: 'ABCD-2345'."""
+    c = clean_code(code)
+    return f"{c[:4]}-{c[4:]}" if len(c) == 8 else c
+
+
+def join_link(address: str, code: str) -> str:
+    return f"{JOIN_LINK}?address={urllib.parse.quote(normalize(address), safe='')}&code={clean_code(code)}"
+
+
+def parse_join_link(text: str) -> tuple[str, str] | None:
+    """What the phone scanned: (address, setup code) from a join link, or None for anything else."""
+    try:
+        link = urllib.parse.urlparse(text.strip())
+        if link.scheme != "blunderprint" or link.netloc != "join":
+            return None
+        query = urllib.parse.parse_qs(link.query)
+        address = normalize((query.get("address") or [""])[0])
+        code = clean_code((query.get("code") or [""])[0])
+    except Exception:
+        return None
+    if not address.startswith(("http://", "https://")) or not re.fullmatch(r"[A-Z0-9]{8}", code):
+        return None
+    return address, code
+
+
 def platform_name() -> str:
     if os.name == "nt":
         return "Windows"
@@ -653,8 +706,7 @@ def connect(con: sqlite3.Connection, address: str, code: str, name: str | None =
     """Register this device with a setup code and start logging changes. The first round then sends the library."""
     remote = (make or Backend)(normalize(address))
     remote.hello()
-    answer = remote.register(code.strip().replace("-", "").replace(" ", "").upper(),
-                             name or socket.gethostname(), platform or platform_name())
+    answer = remote.register(clean_code(code), name or socket.gethostname(), platform or platform_name())
     remote.token = answer["token"]
     library = bool(remote.status().get("library"))
     install(con)

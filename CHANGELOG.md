@@ -8,6 +8,11 @@ All notable changes to Blunderprint are listed here. The format follows
 
 ### Added
 
+- Blunderprint on your phone, first version (`android/`): add the phone once by scanning a code from the desktop, and
+  it downloads your library and shows Today: what's due, new games, your day's tasks to tick off, the week and this
+  week's focus. It syncs when it opens, every 15 minutes and soon after a change. Training on the phone comes next.
+- *Settings › Sync and devices* lists your devices with when each was last seen. *Add a device…* shows a QR code and
+  a setup code for a new device, and says when it has connected. *Remove…* beside a device stops it syncing at once.
 - Export games as PGN from where you look at them: *Copy PGN* (Ctrl Shift C) and *Export PGN…* (Ctrl S) in an
   open game, *Export PGN…* in the Games list for the selected games, the games shown or all, and *Copy PGN* and
   *Export 3 games as PGN…* in the list's right-click menu.

@@ -87,6 +87,19 @@ people's Workers, so Lichess sometimes answers the backend 429 when nothing is w
 then waits the minute Lichess asks for and tries once more; Sync games doesn't wait, since this PC can fetch
 directly.
 
+*Add a device…* asks the backend for a setup code and shows it as a QR code holding
+`blunderprint://join?address=<the backend's address>&code=<the code>` (`sync.join_link`), and as text to type. While
+the window is open it asks for the device list every 5 seconds, for at most 10 minutes, to say when the new device
+has connected. *Remove…* beside another device makes its token stop working at once.
+
+## On the phone
+
+The phone app (`android/`) runs the same core through Chaquopy: `mobile.py` is what its screens call, one function
+per question, each answering JSON. It joins by scanning the desktop's QR code with Google's code scanner (the app
+itself never gets the camera), or with the address and code typed in. The token is kept encrypted with a key in
+Android's keystore (`secret.use_store`). A round runs when the app opens, every 15 minutes while there's a network
+(WorkManager decides the exact moment when the app is closed), and about 30 seconds after a change made on the phone.
+
 ## Restoring a backup while syncing
 
 Restored the plain way, a backup would be undone by the next round, which brings the backend's newer rows back.
@@ -104,9 +117,11 @@ All requests but `hello` and `register` carry `Authorization: Bearer <device tok
 | --- | --- |
 | `GET /v1/hello` | `{"app": "blunderprint", "version": 1}`: tells a Blunderprint backend from anything else |
 | `POST /v1/register` | `{code, name, platform}` → `{device, token}`; a setup code works once, for a day |
+| `POST /v1/codes` | `{code, expires}`: a setup code for another device, made by a connected one; at most 5 unused at a time |
 | `GET /v1/status` | devices, rows, rows written today, the last game fetch, the copies |
+| `GET /v1/devices` | `{devices}` alone, without listing the copies: what Add a device… asks every 5 seconds |
 | `POST /v1/push` | `{rows: [...]}`, at most `MAX_PUSH` rows |
-| `GET /v1/pull?after=<seq>&limit=<n>` | `{rows, last, more, hlc}`: rows changed after `seq`, oldest first, at most 1,000 |
+| `GET /v1/pull?after=<seq>&limit=<n>[&count=1]` | `{rows, last, more, hlc}`: rows changed after `seq`, oldest first, at most 1,000; with `count=1` also `total`, how many changed after `seq` (the phone's download shows it) |
 | `POST /v1/fetch` | fetch new games now (what Sync games asks for); pressed twice within 20 s, the first fetch's result |
 | `GET/PUT /v1/copies/<YYYY-MM-DD>.db.gz`, `GET /v1/copies` | the daily copies, gzipped, up to 25 MB; the newest 14 are kept |
 | `DELETE /v1/devices/self`, `DELETE /v1/devices/<id>` | stop syncing: that device's token stops working |
