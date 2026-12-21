@@ -245,6 +245,11 @@ class _Handler(urllib.request.HTTPSHandler):
 _opener = urllib.request.build_opener(_Handler(context=ssl.create_default_context()))
 
 
+def urlopen(req: urllib.request.Request, timeout: float = 60):
+    """Open a request, IPv4 first (see _IPv4FirstHTTPS); plain http too, for a backend on this PC."""
+    return _opener.open(req, timeout=timeout)
+
+
 def _get(url: str, accept: str = "application/json") -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": accept})
     with _opener.open(req, timeout=60) as resp:

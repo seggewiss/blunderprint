@@ -1,0 +1,21 @@
+// The Worker's configuration. The ids here are placeholders that wrangler dev runs with; setup.mjs writes
+// wrangler.local.jsonc (not in git) with your account's database and namespace ids, and deploys from that.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "blunderprint-sync",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-15",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "blunderprint",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  // The daily copies of the library: KV needs no card on file, unlike R2
+  "kv_namespaces": [{ "binding": "COPIES", "id": "00000000000000000000000000000000" }],
+  // New games every hour, on the hour (UTC)
+  "triggers": { "crons": ["0 * * * *"] },
+  "observability": { "enabled": true }
+}

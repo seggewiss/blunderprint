@@ -256,6 +256,42 @@ def regrade(con: sqlite3.Connection, review_id: int, grade: int) -> Review | Non
                   at=dt.datetime.fromisoformat(r["at"]), auto=False)
 
 
+def replay(con: sqlite3.Connection, kind: str, key) -> None:
+    """Work a card's schedule out again from all its answers in time order, as when answers given on two devices
+    meet (sync.py). The first answer's `prev` is where the card stood before the log. The caller commits."""
+    table, where = _table(kind)
+    params = _params(kind, key)
+    if con.execute(f"SELECT 1 FROM {table} WHERE {where}", params).fetchone() is None:
+        return
+    if kind == "game":
+        game = con.execute("SELECT hash FROM games WHERE id=?", (key[0],)).fetchone()
+        reviews = con.execute("SELECT * FROM drill_reviews WHERE kind='game' AND game_hash=? AND ply=? ORDER BY at, uid",
+                              (game[0], key[1])).fetchall()
+    else:
+        reviews = con.execute("SELECT * FROM drill_reviews WHERE kind='puzzle' AND puzzle_id=? ORDER BY at, uid",
+                              (key,)).fetchall()
+    if not reviews:
+        return
+    prev = json.loads(reviews[0]["prev"] or "{}")
+    state = card_state({k: prev.get(k) for k in ("stability", "difficulty", "attempts", "interval")})
+    attempts, successes, last = prev.get("attempts") or 0, prev.get("successes") or 0, prev.get("last_seen")
+    keep = retention(con)
+    days = 0
+    for r in reviews:
+        day = dt.datetime.fromisoformat(r["at"]).date()
+        elapsed = (day - dt.date.fromisoformat(last)).days if last else 0
+        days = intervals(state, elapsed, keep)[r["grade"]]
+        state = next_state(state, r["grade"], elapsed)
+        attempts += 1
+        successes += int(r["grade"] != AGAIN)
+        last = day.isoformat()
+    assert state is not None and last is not None  # there was an answer
+    due = (dt.date.fromisoformat(last) + dt.timedelta(days=days)).isoformat()
+    con.execute(f"""UPDATE {table} SET due=?, interval=?, attempts=?, successes=?, last_seen=?, stability=?, difficulty=?
+                    WHERE {where}""",
+                (due, days, attempts, successes, last, state.stability, state.difficulty, *params))
+
+
 def grade_for(outcome: str) -> int:
     """The automatic grade of one try (analysis.SOLVED / SOUND / MISTAKE_OUTCOME): solved counts as Good; a sound
     move that isn't the best as Hard, so the card comes back until you find the move; a mistake, a missed puzzle or
