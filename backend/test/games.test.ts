@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { archivesFrom, chesscomGames, header, lichessGames, normalizeUrl, splitPgn } from "../src/games.ts";
+import { archivesFrom, chesscomGames, getOk, header, LICHESS_PAUSE, lichessGames, normalizeUrl, splitPgn }
+  from "../src/games.ts";
 
 const LICHESS = `[Event "Rated blitz game"]
 [Site "https://lichess.org/AbCdEf12"]
@@ -68,4 +69,37 @@ test("Chess.com games: chess only, ended after the cursor", () => {
   };
   const games = chesscomGames(archive, "me", since);
   assert.deepEqual(games.map((g) => [g.key, g.time_class]), [["https://www.chess.com/game/live/1", "blitz"]]);
+});
+
+/** A stand-in for fetch that answers with these statuses in turn, and what it was asked. */
+function answering(...statuses: number[]) {
+  const asked: string[] = [];
+  const get = async (url: string) => {
+    asked.push(url);
+    const status = statuses.shift() ?? 500;
+    return new Response(status === 200 ? LICHESS : "busy", { status });
+  };
+  return { get, asked };
+}
+
+test("after Lichess's 429 the hourly job waits a minute and tries once more", async () => {
+  const slept: number[] = [];
+  const sleep = async (ms: number) => { slept.push(ms); };
+  const { get, asked } = answering(429, 200);
+  const res = await getOk(get, "https://lichess.org/api/games/user/me", "application/x-chess-pgn", [LICHESS_PAUSE],
+    sleep);
+  assert.equal(lichessGames(await res.text(), "me").length, 2);
+  assert.deepEqual(slept, [61_000]);
+  assert.equal(asked.length, 2);
+
+  const twice = answering(429, 429);
+  await assert.rejects(getOk(twice.get, "u", "a", [LICHESS_PAUSE], sleep), /too many requests; trying again next hour/);
+  assert.equal(twice.asked.length, 2);
+});
+
+test("without pauses a 429 is the answer at once (Sync games: the device fetches directly)", async () => {
+  const { get, asked } = answering(429);
+  await assert.rejects(getOk(get, "u", "a"), /too many requests/);
+  assert.equal(asked.length, 1);
+  await assert.rejects(getOk(answering(404).get, "u", "a"), /this user wasn't found/);
 });

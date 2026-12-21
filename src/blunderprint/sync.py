@@ -27,8 +27,9 @@ PAGE = 1000            # rows a pull page asks for
 DELETED = "_deleted"   # the column that marks a deleted row on the wire
 INBOX = "inbox"        # the backend's table of fetched games
 
-# Settings on this device only (never synced): where the backend is, this device's id and its token
-ADDRESS, DEVICE, TOKEN, LAST_COPY = "sync_address", "sync_device", "sync_token", "sync_copy_day"
+# Settings on this device only (never synced): where the backend is, this device's id and its token, the day of the
+# last copy and when the last round finished
+ADDRESS, DEVICE, TOKEN, LAST_COPY, LAST_SYNC = "sync_address", "sync_device", "sync_token", "sync_copy_day", "sync_last"
 
 # The settings that describe the player rather than this device. Tokens, keys, paths, engine settings and the
 # electronic board stay on each device.
@@ -533,9 +534,15 @@ def _note_late_answer(con: sqlite3.Connection, review: dict, replay: set[tuple[s
 
 def import_inbox(con: sqlite3.Connection, items: Iterable[dict]) -> list[int]:
     """Import the games the backend fetched, as Sync games does; not those deleted on purpose. Returns new game ids."""
+    return _import_inbox(con, items)[0]
+
+
+def _import_inbox(con: sqlite3.Connection, items: Iterable[dict]) -> tuple[list[int], int]:
+    """The new game ids, and how many of the games were here already."""
     names = db.usernames(con)
     gone = {r[0] for r in con.execute("SELECT hash FROM sync_gone")}
-    new = []
+    new: list[int] = []
+    known = 0
     for item in items:
         d = item.get("d") or {}
         if d.get(DELETED) or not d.get("pgn"):
@@ -551,8 +558,10 @@ def import_inbox(con: sqlite3.Connection, items: Iterable[dict]) -> list[int]:
         gid = pgnio.store(con, rec)
         if gid:
             new.append(gid)
+        else:
+            known += 1
     con.commit()
-    return new
+    return new, known
 
 
 # ------------------------------------------------------------------ a round
@@ -562,6 +571,14 @@ class Round:
     pushed: int = 0
     pulled: int = 0
     new_games: list[int] = field(default_factory=list)
+    known: int = 0  # fetched games that were here already
+
+
+def pending(con: sqlite3.Connection) -> int:
+    """The rows changed on this device that wait to go out (0 while not syncing)."""
+    if not installed(con):
+        return 0
+    return con.execute("SELECT COUNT(*) FROM (SELECT DISTINCT tbl, key FROM sync_outbox)").fetchone()[0]
 
 
 def run(con: sqlite3.Connection, remote: Backend, progress: Callable[[int, int], None] | None = None) -> Round:
@@ -591,8 +608,8 @@ def run(con: sqlite3.Connection, remote: Backend, progress: Callable[[int, int],
         con.commit()
     if applied.replayed:  # schedules worked out again from answers that met: out now, not in five minutes
         out.pushed += _push(con, remote)
-    out.new_games = import_inbox(con, applied.inbox)
-    db.put("sync_last", dt.datetime.now().isoformat(timespec="seconds"), con)
+    out.new_games, out.known = _import_inbox(con, applied.inbox)
+    db.put(LAST_SYNC, dt.datetime.now().isoformat(timespec="seconds"), con)
     return out
 
 
@@ -632,9 +649,9 @@ def backend(con: sqlite3.Connection) -> Backend | None:
 
 
 def connect(con: sqlite3.Connection, address: str, code: str, name: str | None = None,
-            platform: str | None = None, make: Callable[[str], Backend] = Backend) -> Backend:
+            platform: str | None = None, make: Callable[[str], Backend] | None = None) -> Backend:
     """Register this device with a setup code and start logging changes. The first round then sends the library."""
-    remote = make(normalize(address))
+    remote = (make or Backend)(normalize(address))
     remote.hello()
     answer = remote.register(code.strip().replace("-", "").replace(" ", "").upper(),
                              name or socket.gethostname(), platform or platform_name())
@@ -667,6 +684,52 @@ def disconnect(con: sqlite3.Connection, remote: Backend | None = None) -> None:
     uninstall(con)
     db.put(TOKEN, "", con)
     db.put(DEVICE, "", con)
+
+
+# ------------------------------------------------------------------ restoring a backup while syncing
+
+@dataclass
+class Kept:
+    """What a restore keeps of this device's sync: who it is to the backend, the newest stamp it has seen, and the ids
+    its rows have (a backup made before this device synced has none)."""
+    settings: dict[str, str]
+    hlc: int
+    uids: dict[str, dict[int, str]]
+
+
+def keep_for_restore(con: sqlite3.Connection) -> Kept | None:
+    """Before Restore a backup: what after_restore needs. None while not syncing."""
+    if not connected(con):
+        return None
+    settings = {k: db.get(k, con) for k in (ADDRESS, DEVICE, TOKEN, LAST_COPY, LAST_SYNC)}
+    uids = {t.name: {r[0]: r[1] for r in con.execute(f"SELECT rowid, uid FROM {t.name} WHERE uid IS NOT NULL")}
+            for t in TABLES if t.uid}
+    return Kept(settings, int(_meta(con, "hlc", "0") or 0), uids)
+
+
+def after_restore(con: sqlite3.Connection, kept: Kept) -> int:
+    """After a backup replaced the database: this device stays connected, and every row of the backup goes out as the
+    newest change, so the backup's values win on every device. Rows added after the backup stay: the next round pulls
+    everything again and brings them back. Returns the rows waiting to go out."""
+    for key, value in kept.settings.items():
+        db.put(key, value, con)
+    con.executescript(META)
+    for table, ids in kept.uids.items():  # the backup's rows keep the ids the backend knows them by
+        taken = {r[0] for r in con.execute(f"SELECT uid FROM {table} WHERE uid IS NOT NULL")}
+        for rowid, uid in ids.items():
+            if uid not in taken and con.execute(f"UPDATE {table} SET uid=? WHERE rowid=? AND uid IS NULL",
+                                                (uid, rowid)).rowcount:
+                taken.add(uid)
+    install(con)  # names the rows still without an id, and the triggers for the tables as they are now
+    con.execute("DELETE FROM sync_outbox")
+    hlc = max(kept.hlc, int(_meta(con, "hlc", "0") or 0))
+    for key, value in (("cursor", 0), ("full", 0), ("join", 0), ("hlc", hlc)):
+        _set_meta(con, key, value)
+    stamp = max(int(dt.datetime.now().timestamp() * 1000), hlc + 1)
+    con.executemany("INSERT INTO sync_outbox(tbl, key, cols, stamp) VALUES (?, ?, '*', ?)",
+                    [(r["t"], r["k"], stamp) for r in snapshot(con)])
+    con.commit()
+    return pending(con)
 
 
 # ------------------------------------------------------------------ the daily copy

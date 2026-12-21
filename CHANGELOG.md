@@ -38,6 +38,12 @@ All notable changes to Blunderprint are listed here. The format follows
   wins, the threat it stops, or that it's a quiet move), and its line to play through on the board with ‹ › or
   ← →. After a mistake, *Your move* plays your move's line instead.
 - Puzzles show the solution after a miss or *Skip*, with a green arrow, its point and the puzzle's line.
+- *Settings › Sync and devices*: connect this PC to your own sync backend, a small service in your free Cloudflare
+  account (`backend/README.md` sets it up once). New chess.com and Lichess games then arrive every hour, also while
+  this PC is off, with a short message and *Show* when they come in; this PC syncs when it starts and every 5
+  minutes. The card shows whether you're up to date, the day's share of the free limit, your devices and a copy of
+  your library kept there once a day (the last 14), which *Download a copy…* saves among your backups. *Stop
+  syncing on this PC…* asks first; your games stay here and the backend keeps what it has.
 
 ### Changed
 
@@ -63,6 +69,10 @@ All notable changes to Blunderprint are listed here. The format follows
   *Sync Lichess*.
 - New games are analysed automatically only when they count; the others when you ask (right-click, *Analyse
   again*). *Analyse new games* and *Re-analyse* in Settings work on the games that count.
+- With sync on, *Sync games* asks your backend for new games now. It fetches directly when the backend can't be
+  reached, and fetches a site directly when that site turns the backend away (Lichess does when others share the
+  backend's address). *Sync when the app starts* makes way for syncing at start and every 5 minutes. *Restore a
+  backup* puts the backup back on every device you sync and keeps what was added since.
 
 ### Fixed
 

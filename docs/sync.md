@@ -68,6 +68,34 @@ The first round after connecting pushes every row with stamp 0, so wherever the 
 backend's value stays. A device that joins a backend with a library already on it takes that library's plan and
 milestones instead of adding its own defaults.
 
+## On the desktop
+
+`ui/sync_link.py` runs one job at a time on its own thread and database connection: a round when the app starts,
+every 5 minutes, and within half a minute of a change made here (it checks the log every 30 seconds). After a round
+that failed, it waits for the 5-minute one, or *Try now*. The first round of the day also sends the day's copy;
+a copy that doesn't go out is tried again an hour later. The backend's `status` is asked for only while Settings
+shows the card, at most once a minute: it lists the copies, and KV allows 1,000 lists a day.
+
+*Sync games* asks the backend to fetch, then runs a round. When that fails for any reason, it fetches from
+Chess.com and Lichess directly, as without sync; the games are the same games either way. When the backend
+answers but one site turned it away (the fetch's `error` names it, as in `Lichess: …`), this PC fetches that site
+directly and the next round takes its games to the backend. A backend that answers `auth` doesn't know this device
+any more: sync stops here without asking it again.
+
+Lichess runs at most two game downloads at a time per IP address, and a Worker shares its address with other
+people's Workers, so Lichess sometimes answers the backend 429 when nothing is wrong on our side. The hourly job
+then waits the minute Lichess asks for and tries once more; Sync games doesn't wait, since this PC can fetch
+directly.
+
+## Restoring a backup while syncing
+
+Restored the plain way, a backup would be undone by the next round, which brings the backend's newer rows back.
+So *Restore a backup* keeps this device's sync settings (`sync.keep_for_restore`), restores, and then
+(`sync.after_restore`) logs every row of the backup as changed now and pulls everything again from the start. The
+backup's values win on every device; rows added after the backup stay, because the pull brings them back. A backup
+from before the device synced has no row ids: its rows get the ids they have now, by local row id, so they aren't
+sent a second time under new ones.
+
 ## The backend's API
 
 All requests but `hello` and `register` carry `Authorization: Bearer <device token>`.

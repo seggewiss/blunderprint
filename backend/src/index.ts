@@ -1,7 +1,7 @@
 // Blunderprint's sync backend: a Cloudflare Worker with a D1 database and a KV namespace in the player's own
 // account. The API and the merge rule are in docs/sync.md.
 
-import { fetchGames } from "./games.ts";
+import { fetchGames, LICHESS_PAUSE } from "./games.ts";
 import { type Change, merge, newest, type Rank, type Stored } from "./merge.ts";
 
 interface Env {
@@ -258,7 +258,7 @@ async function getCopy(env: Env, name: string): Promise<Response> {
 // ------------------------------------------------------------------ the hourly job
 
 async function hourly(env: Env, now: number): Promise<void> {
-  await fetchGames(env.DB, now);
+  await fetchGames(env.DB, now, fetch, [LICHESS_PAUSE]); // nobody waits on this one: worth a minute for Lichess
   if (new Date(now).getUTCHours() !== 3) return;
   const old = day(now - 30 * DAY);
   await env.DB.batch([

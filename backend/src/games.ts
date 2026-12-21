@@ -114,16 +114,34 @@ export async function sources(db: D1Database): Promise<Sources> {
 
 type Get = (url: string, init?: RequestInit) => Promise<Response>;
 
-async function getOk(get: Get, url: string, accept: string): Promise<Response> {
-  const res = await get(url, { headers: { Accept: accept, "User-Agent": USER_AGENT } });
-  if (res.status === 404) throw new Error("this user wasn't found");
-  if (res.status === 429) throw new Error("too many requests; trying again next hour");
-  if (!res.ok) throw new Error(`answered ${res.status}`);
-  return res;
+/** Lichess runs two game downloads at a time per IP address, and a Worker shares its address with other people's
+ * Workers: a 429 from Lichess is mostly someone else's download. Lichess asks for a full minute before the next try. */
+export const LICHESS_PAUSE = 61_000;
+
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** GET that answers or throws the reason in words. After a 429, each pause in `pauses` buys one more try. */
+export async function getOk(get: Get, url: string, accept: string, pauses: readonly number[] = [],
+  sleep: (ms: number) => Promise<void> = wait): Promise<Response> {
+  for (let tries = 0; ; tries++) {
+    const res = await get(url, { headers: { Accept: accept, "User-Agent": USER_AGENT } });
+    if (res.status === 429 && tries < pauses.length) {
+      await res.body?.cancel();
+      await sleep(pauses[tries]);
+      continue;
+    }
+    if (res.status === 404) throw new Error("this user wasn't found");
+    if (res.status === 429) throw new Error("too many requests; trying again next hour");
+    if (!res.ok) throw new Error(`answered ${res.status}`);
+    return res;
+  }
 }
 
-/** Fetch both sources and add the new games to the inbox. A source that fails keeps its cursor for next time. */
-export async function fetchGames(db: D1Database, now: number = Date.now(), get: Get = fetch): Promise<FetchResult> {
+/** Fetch both sources and add the new games to the inbox. A source that fails keeps its cursor for next time.
+ * lichessPauses: the waits before trying Lichess again after a 429 (the hourly job; Sync games doesn't wait, the
+ * device fetches directly instead). */
+export async function fetchGames(db: D1Database, now: number = Date.now(), get: Get = fetch,
+  lichessPauses: readonly number[] = []): Promise<FetchResult> {
   const src = await sources(db);
   const { results } = await db
     .prepare("SELECT key, value FROM meta WHERE key IN ('fetch:lichess', 'fetch:chesscom')")
@@ -138,7 +156,8 @@ export async function fetchGames(db: D1Database, now: number = Date.now(), get: 
     try {
       const url = `https://lichess.org/api/games/user/${encodeURIComponent(src.lichess)}?since=${since("fetch:lichess")}`
         + `&clocks=true&opening=true&perfType=${LICHESS_PERFS}`;
-      found.push(...lichessGames(await (await getOk(get, url, "application/x-chess-pgn")).text(), src.lichess));
+      const res = await getOk(get, url, "application/x-chess-pgn", lichessPauses);
+      found.push(...lichessGames(await res.text(), src.lichess));
       done.push("fetch:lichess");
     } catch (e) {
       errors.push(`Lichess: ${e instanceof Error ? e.message : String(e)}`);

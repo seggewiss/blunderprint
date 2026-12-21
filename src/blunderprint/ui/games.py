@@ -35,7 +35,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import analysis, db, pgnio, plan, scope
+from .. import analysis, db, pgnio, plan, scope, sync
 from . import theme
 from .board import BEST_ARROW, INFO_ARROW, PLAYED_ARROW, Arrow, BoardWidget
 from .charts import EvalGraph
@@ -256,6 +256,9 @@ class GamesTab(QWidget):
             self.show_combo.setItemText(i, label if i == 0 else f"{label} ({n})")
 
     def _sync_tip(self, sc: scope.Scope) -> None:
+        if sync.connected(db.db()):  # Settings › Sync and devices: the backend fetches
+            self.b_sync.setToolTip("Asks your backend for new games now.")
+            return
         online = [scope.ORIGIN_NAMES[o] for o in ("chess.com", "lichess") if sc.use[o]]
         off = [scope.ORIGIN_NAMES[o] for o in ("chess.com", "lichess") if not sc.use[o]]
         tip = f"Fetches your new games from {' and '.join(online)}." if online else \
