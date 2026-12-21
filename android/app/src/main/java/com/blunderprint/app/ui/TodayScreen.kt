@@ -1,0 +1,200 @@
+package com.blunderprint.app.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Checkbox
+import androidx.compose.ui.res.painterResource
+import com.blunderprint.app.R
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.blunderprint.app.PlanTask
+import com.blunderprint.app.Today
+import kotlin.math.max
+
+/**
+ * The Today screen: the due work, the games line, the day's tasks (ticking one
+ * calls [onTick]), the week's progress and the focus. [today] is null while loading.
+ */
+@Composable
+fun TodayScreen(today: Today?, onTick: (id: Int, done: Boolean) -> Unit, onSettings: () -> Unit) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().safeDrawingPadding(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            Row(Modifier.fillMaxWidth()) {
+                Text(
+                    "Today",
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextColor,
+                    modifier = Modifier.alignByBaseline(),
+                )
+                if (today != null) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        today.date,
+                        fontSize = 14.sp,
+                        color = Text2Color,
+                        modifier = Modifier.alignByBaseline(),
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = onSettings) {
+                    Icon(painterResource(R.drawable.ic_settings), contentDescription = "Settings", tint = TextColor)
+                }
+            }
+        }
+        if (today == null) {
+            item {
+                Box(Modifier.fillMaxWidth().padding(top = 48.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = ProgressColor)
+                }
+            }
+        } else {
+            today.problem?.let { problem ->
+                item {
+                    Card {
+                        Text(problem.text, fontSize = 14.sp, color = CriticalTextColor)
+                    }
+                }
+            }
+            item {
+                Card(background = AccentSoftColor, border = AccentLineColor) {
+                    Text(today.dueLine, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TextColor)
+                    Spacer(Modifier.height(4.dp))
+                    Text(today.minutesLine, fontSize = 13.sp, color = Text2Color)
+                }
+            }
+            if (today.gamesLine.isNotEmpty()) {
+                item {
+                    Card {
+                        Text(today.gamesLine, fontSize = 14.sp, color = TextColor)
+                    }
+                }
+            }
+            item { SectionLabel("Your day") }
+            if (today.restDay.isNotEmpty()) {
+                item { Text(today.restDay, fontSize = 15.sp, color = Text2Color) }
+            } else {
+                items(today.tasks, key = { it.id }) { task ->
+                    TaskRow(task = task, onTick = onTick)
+                }
+            }
+            item {
+                val fraction = (today.weekMinutes.toFloat() / max(1, today.weekGoal)).coerceIn(0f, 1f)
+                Card {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("This week", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TextColor)
+                        Text(today.weekLine, fontSize = 14.sp, color = Text2Color)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(LineColor),
+                    ) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth(fraction)
+                                .height(8.dp)
+                                .background(ProgressColor),
+                        )
+                    }
+                }
+            }
+            item {
+                Card(background = AccentChipColor, border = AccentLineColor, corner = 8.dp) {
+                    Text(
+                        buildAnnotatedString {
+                            withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+                                append("This week's focus: ${today.focusTitle}")
+                            }
+                            append(" ")
+                            append(today.focusText)
+                        },
+                        fontSize = 14.sp,
+                        color = TextColor,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** One task of the day: a whole-row checkbox with its title and minutes. */
+@Composable
+private fun TaskRow(task: PlanTask, onTick: (Int, Boolean) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(Surface2Color)
+            .defaultMinSize(minHeight = 48.dp)
+            .toggleable(
+                value = task.done,
+                role = Role.Checkbox,
+                onValueChange = { onTick(task.id, !task.done) },
+            )
+            .semantics(mergeDescendants = true) { contentDescription = "Done: ${task.title}" }
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(
+            checked = task.done,
+            onCheckedChange = null,
+            colors = CheckboxDefaults.colors(
+                checkedColor = AccentTextColor,
+                uncheckedColor = BorderColor,
+                checkmarkColor = BackgroundColor,
+            ),
+        )
+        Text(
+            task.title,
+            fontSize = 15.sp,
+            color = if (task.done) Text2Color else TextColor,
+            textDecoration = if (task.done) TextDecoration.LineThrough else null,
+            modifier = Modifier.weight(1f).padding(start = 8.dp),
+        )
+        Text("${task.minutes} min", fontSize = 13.sp, color = Text2Color)
+    }
+}

@@ -28,6 +28,7 @@ dependencies = [
     "PySide6-Essentials>=6.8",
     "chess>=1.11",
     "keyring>=25; sys_platform != 'win32'",
+    "segno>=1.6",  # the QR code of Settings › Sync and devices › Add a device…; pure Python
 ]
 
 [project.optional-dependencies]

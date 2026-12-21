@@ -28,6 +28,8 @@ class Server(FakeServer):
         self.last_fetch: dict | None = None
         self.fail = ""                     # a SyncError kind every request raises
         self.left: list[str] = []
+        self.others: list[dict] = []       # the other devices the backend knows (besides this PC)
+        self.removed: list[str] = []       # the device ids Remove… was asked for
 
 
 class Remote(FakeRemote):
@@ -50,21 +52,37 @@ class Remote(FakeRemote):
         self._check()
         return super().register(code, name, platform)
 
+    def _devices(self) -> list[dict]:
+        now = int(dt.datetime.now().timestamp() * 1000)
+        return [{"id": "pc", "name": "PC", "platform": "Windows", "created": now, "you": True}, *self.server.others]
+
     def status(self) -> dict:
         self._check()
-        now = int(dt.datetime.now().timestamp() * 1000)
         copies = [{"name": n, "size": len(d), "uploaded": at} for n, (d, at) in sorted(self.server.copies.items(),
                                                                                        reverse=True)]
-        return {"device": "pc", "devices": [{"id": "pc", "name": "PC", "platform": "Windows", "created": now,
-                                             "you": True}],
+        return {"device": "pc", "devices": self._devices(),
                 "library": any(t == "games" for t, _ in self.server.rows), "written_today": len(self.server.rows),
                 "fetch": self.server.last_fetch, "copies": copies, "hlc": self.server.hlc}
+
+    def make_code(self) -> dict:
+        self._check()
+        expires = int((dt.datetime.now() + dt.timedelta(hours=24)).timestamp() * 1000)
+        return {"code": "K7QM4XPA", "expires": expires}
+
+    def devices(self) -> list[dict]:
+        self._check()
+        return self._devices()
+
+    def remove(self, device_id: str) -> None:
+        self._check()
+        self.server.removed.append(device_id)
+        self.server.others = [d for d in self.server.others if d["id"] != device_id]
 
     def push(self, rows: list[dict]) -> dict:
         self._check()
         return super().push(rows)
 
-    def pull(self, after: int, limit: int = sync.PAGE) -> dict:
+    def pull(self, after: int, limit: int = sync.PAGE, count: bool = False) -> dict:
         self._check()
         return super().pull(after, limit)
 
@@ -134,6 +152,8 @@ def connect(qtbot, window, code: str = CODE[:4] + "-" + CODE[4:]) -> None:
 
 
 def test_connecting_sends_the_library_and_changes_the_words(window, qtbot, server: Server) -> None:
+    from PySide6.QtWidgets import QLabel
+
     from blunderprint.ui import settings_tab, sync_card
 
     pgnio.import_text(db.db(), game_pgn("AbCdEf12"), ["me"], source="lichess")
@@ -153,7 +173,7 @@ def test_connecting_sends_the_library_and_changes_the_words(window, qtbot, serve
     assert card.badge.text() == "Up to date" and card.state_text.text() == "Synced just now"
     assert card.rows["Backend"].text() == f"{ADDRESS}, in your Cloudflare account"
     assert card.rows["Today"].text().endswith("free rows written (your first upload)")
-    assert card.rows["Devices"].text() == "This PC · Windows · connected today"
+    assert "This PC · Windows · connected today" in [lab.text() for lab in card.devices_box.findChildren(QLabel)]
     assert card.rows["Copies"].text().startswith("One a day while this PC is on; the last 14 are kept. Last copy "
                                                  "today at ")
     assert card.download_btn.isVisible() and not card.copy_btn.isVisible() and card.stop_btn.isVisible()
@@ -281,6 +301,81 @@ def test_a_device_the_backend_forgot_stops_syncing(window, qtbot, server: Server
     assert window.settings.sync_card.intro.text() == sync_card.REMOVED
 
 
+def test_the_devices_list_and_removing_one(window, qtbot, server: Server, monkeypatch: pytest.MonkeyPatch) -> None:
+    from PySide6.QtWidgets import QLabel, QMessageBox, QPushButton
+
+    from blunderprint.ui import sync_card
+
+    now = dt.datetime.now()
+    seen = int((now - dt.timedelta(minutes=2)).timestamp() * 1000)
+    server.others = [{"id": "phone", "name": "Nothing Phone (3)", "platform": "Android", "seen": seen, "you": False}]
+    connect(qtbot, window)  # the connection's status lists the phone
+    card = window.settings.sync_card
+    lines = [lab.text() for lab in card.devices_box.findChildren(QLabel)]
+    assert "This PC · Windows · connected today" in lines
+    assert any(line.startswith("Nothing Phone (3) · Android · ") and line.endswith("seen 2 minutes ago") for line in lines)
+    remove = [b for b in card.devices_box.findChildren(QPushButton) if b.text() == "Remove…"]
+    assert len(remove) == 1  # the other device only: this PC has none
+
+    asked = []
+
+    def answer(box: QMessageBox) -> int:
+        asked.append((box.windowTitle(), box.text()))
+        return 0
+    monkeypatch.setattr(QMessageBox, "exec", answer)
+    monkeypatch.setattr(QMessageBox, "clickedButton", lambda box: next(
+        b for b in box.buttons() if box.buttonRole(b) == QMessageBox.ButtonRole.DestructiveRole))
+    remove[0].click()
+    settle(qtbot, window)
+    assert asked == [("Remove Nothing Phone (3)?", sync_card.REMOVE_TEXT)]
+    assert server.removed == ["phone"] and server.others == []
+    lines = [lab.text() for lab in card.devices_box.findChildren(QLabel)]
+    assert not any(line.startswith("Nothing Phone") for line in lines)
+
+
+def test_add_a_device_shows_a_code_and_says_when_the_phone_joins(window, qtbot, server: Server) -> None:
+    from blunderprint.ui.add_device import JOINED, AddDeviceDialog
+
+    connect(qtbot, window)
+    dialog = AddDeviceDialog(window.sync_link, window)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    qtbot.waitUntil(lambda: not dialog.typed.isHidden(), timeout=10_000)
+    assert "Setup code  K7QM-4XPA" in dialog.typed.text()
+    assert not dialog.qr.pixmap().isNull()
+    assert sync.parse_join_link(dialog.join) == (f"https://{ADDRESS}", "K7QM4XPA")  # the QR code's words
+
+    now = int(dt.datetime.now().timestamp() * 1000)
+    server.others = [{"id": "phone", "name": "Nothing Phone (3)", "platform": "Android", "created": now, "seen": now,
+                      "you": False}]
+    dialog._ask()  # the poll, without waiting for its timer
+    qtbot.waitUntil(lambda: dialog.status_label.text() == JOINED.format(name="Nothing Phone (3)"), timeout=10_000)
+    assert dialog.qr.isHidden() and dialog.typed.isHidden()
+    dialog.reject()
+    from PySide6.QtWidgets import QLabel
+    lines = [lab.text() for lab in window.settings.sync_card.devices_box.findChildren(QLabel)]
+    assert any(line.startswith("Nothing Phone (3) · Android") for line in lines)  # listed now, not a minute later
+
+
+def test_add_a_device_says_when_no_code_can_be_made(window, qtbot, server: Server) -> None:
+    from blunderprint.ui.add_device import CANT, AddDeviceDialog
+
+    connect(qtbot, window)
+    server.fail = "offline"
+    dialog = AddDeviceDialog(window.sync_link, window)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    qtbot.waitUntil(lambda: dialog.status_label.text() == CANT, timeout=10_000)
+    assert not dialog.again_btn.isHidden() and dialog.again_btn.text() == "Try again"
+    assert dialog.typed.isHidden()
+
+    server.fail = ""
+    dialog.again_btn.click()
+    qtbot.waitUntil(lambda: not dialog.typed.isHidden(), timeout=10_000)
+    assert "Setup code  K7QM-4XPA" in dialog.typed.text()
+    dialog.reject()
+
+
 def test_a_copy_downloads_into_the_backups_folder(window, qtbot, server: Server,
                                                   monkeypatch: pytest.MonkeyPatch) -> None:
     from PySide6.QtWidgets import QInputDialog
@@ -300,25 +395,25 @@ def test_a_copy_downloads_into_the_backups_folder(window, qtbot, server: Server,
 # ------------------------------------------------------------------ the words of every state
 
 def test_the_status_line_of_every_state() -> None:
-    from blunderprint.ui import sync_card
+    from blunderprint import sync_words
 
     now = dt.datetime(2026, 12, 21, 14, 7)
-    assert sync_card.pill("ok", last=dt.datetime(2026, 12, 21, 14, 5), now=now) == (
+    assert sync_words.pill("ok", last=dt.datetime(2026, 12, 21, 14, 5), now=now) == (
         "Up to date", "badgeGood", "Synced 2 minutes ago", "Sync now")
-    assert sync_card.pill("ok", last=dt.datetime(2026, 12, 21, 9, 12), now=now)[2] == "Synced today at 09:12"
-    assert sync_card.pill("syncing", sending=3)[:3] == ("Syncing…", "badge", "Sending 3 changes")
-    assert sync_card.pill("offline") == (
+    assert sync_words.pill("ok", last=dt.datetime(2026, 12, 21, 9, 12), now=now)[2] == "Synced today at 09:12"
+    assert sync_words.pill("syncing", sending=3)[:3] == ("Syncing…", "badge", "Sending 3 changes")
+    assert sync_words.pill("offline") == (
         "Offline", "badgeMuted", "Your changes wait on this PC and go out when you're back online.", "")
-    assert sync_card.pill("unreachable")[0] == "Can't reach your backend"
-    badge, style, text, button = sync_card.pill("limit")
+    assert sync_words.pill("unreachable")[0] == "Can't reach your backend"
+    badge, style, text, button = sync_words.pill("limit")
     assert (badge, style, button) == ("Today's free limit is used up", "badgeWarning", "")
     assert text.startswith("Cloudflare takes no more changes until ") and text.endswith(
         " (midnight UTC). They wait on this PC and go out then.")
-    assert sync_card.upload_text(19, 532, 1329) == "19 games, 1,329 rows · 40 %"
+    assert sync_words.upload_text(19, 532, 1329) == "19 games, 1,329 rows · 40 %"
 
 
 def test_the_details_and_an_old_copy() -> None:
-    from blunderprint.ui import sync_card
+    from blunderprint import sync_words
 
     today = dt.date(2026, 12, 21)
     at = int(dt.datetime(2026, 12, 21, 14, 0).timestamp() * 1000)
@@ -326,7 +421,7 @@ def test_the_details_and_an_old_copy() -> None:
               "fetch": {"at": at, "added": 1, "error": ""},
               "copies": [{"name": "2026-12-21.db.gz", "size": 812_000,
                           "uploaded": dt.datetime(2026, 12, 21, 14, 5).astimezone().isoformat()}]}
-    rows = sync_card.details(status, "https://blunderprint-sync.someone.workers.dev", ["chess.com", "Lichess"], today)
+    rows = sync_words.details(status, "https://blunderprint-sync.someone.workers.dev", ["chess.com", "Lichess"], today)
     assert rows == {
         "Backend": "blunderprint-sync.someone.workers.dev, in your Cloudflare account",
         "Today": "1,329 of 100,000 free rows written (your first upload)",
@@ -335,10 +430,10 @@ def test_the_details_and_an_old_copy() -> None:
         "Copies": "One a day while this PC is on; the last 14 are kept. Last copy today at 14:05, 0.8 MB.",
     }
     old = [{"name": "2026-12-18.db.gz", "size": 800_000, "uploaded": "2026-12-18T13:05:00Z"}]
-    assert sync_card.copies_text(old, today) == (
+    assert sync_words.copies_text(old, today) == (
         "No copy for 3 days. A copy is made once a day while this PC is on and online; the last one is from 18 Dec.",
         True)
-    assert sync_card.details(None, "https://x.workers.dev", [])["Today"] == "…"
+    assert sync_words.details(None, "https://x.workers.dev", [])["Today"] == "…"
 
 
 def test_the_new_games_message(con) -> None:

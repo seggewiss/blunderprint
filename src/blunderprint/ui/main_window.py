@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__, awake, backup, coach, db, lichess, puzzles, scope, srs, stats
+from ..sync_words import when
 from . import theme
 from .coach_tab import CoachTab
 from .drill import DrillTab
@@ -39,7 +40,6 @@ from .progress import ProgressTab
 from .puzzles_tab import PuzzlesTab
 from .settings_tab import SettingsTab
 from .shell import PLACES, CoachPanel, PageStack, Rail, Toast, TopBar
-from .sync_card import when
 from .sync_link import SyncLink, failed_sources
 from .today import TRAIN_CARDS, TRAIN_PUZZLES, TRAIN_TITLE, TodayTab
 from .workers import AnalysisWorker, SyncWorker

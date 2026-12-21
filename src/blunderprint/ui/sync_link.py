@@ -14,15 +14,12 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QThread, QTimer, Signal
 
 from .. import db, sync
+from ..sync_words import CONNECTING, LIMIT, OFF, OFFLINE, OK, SYNCING, UNREACHABLE, UPLOADING
 
 ROUND_EVERY_MS = 5 * 60_000   # a round every 5 minutes while the app is open
 CHANGE_CHECK_MS = 30_000      # and within half a minute of a change made here
 STATUS_EVERY_S = 60           # the card asks for the backend's status at most once a minute (KV lists: 1,000 a day)
 COPY_RETRY_S = 3600           # a copy that failed is tried again after an hour, not every round
-
-# The states the card shows (sync_card.py)
-OFF, CONNECTING, UPLOADING, SYNCING, OK = "off", "connecting", "uploading", "syncing", "ok"
-OFFLINE, UNREACHABLE, LIMIT = "offline", "unreachable", "limit"
 
 
 @dataclass
@@ -33,6 +30,8 @@ class Result:
     fetch: dict | None = None    # Sync games: what the backend's fetch found
     copy: str = ""               # the name of a copy sent
     path: Path | None = None     # a copy saved in the backups folder
+    code_made: dict | None = None  # a setup code for another device: {"code", "expires"}
+    devices: list | None = None  # the devices the backend knows
     error: str = ""              # a SyncError's kind; '' when it worked
     message: str = ""
     notes: list[str] = field(default_factory=list)
@@ -75,6 +74,9 @@ class SyncLink(QObject):
     pulled = Signal()                # rows came in: the screen on show draws again
     copySaved = Signal(object)       # Path of a copy saved in the backups folder
     copyFailed = Signal(str)
+    codeMade = Signal(dict)          # a setup code for another device: {"code", "expires"}
+    codeFailed = Signal(str, str)    # why no code was made (a SyncError's kind), and its message
+    devicesListed = Signal(list)     # the devices the backend knows
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -132,6 +134,8 @@ class SyncLink(QObject):
     # ------------------------------------------------------------------ jobs
     def _run(self, name: str, fn: JobFn, state: str | None = None) -> None:
         if self.busy():
+            if name == "devices" and self._queued is not None:
+                return  # a waiting poll doesn't push out a round or another job that's queued
             self._queued = (name, fn, state)  # the newest wish waits for the job that runs
             return
         if state:
@@ -195,6 +199,26 @@ class SyncLink(QObject):
             sync.disconnect(con)
         self._run("stop", fn, SYNCING)
 
+    def make_code(self) -> None:
+        """A setup code for another device: the Add a device window shows it as a QR code and as words."""
+        def fn(con: sqlite3.Connection, res: Result, _progress: Progress) -> None:
+            res.code_made = _remote(con).make_code()
+        self._run("code", fn)
+
+    def list_devices(self) -> None:
+        """The devices the backend knows, for Add a device…: it polls until a new one shows up."""
+        def fn(con: sqlite3.Connection, res: Result, _progress: Progress) -> None:
+            res.devices = _remote(con).devices()
+        self._run("devices", fn)
+
+    def remove_device(self, device_id: str) -> None:
+        """Remove another device from the backend; the status after it is what the card shows."""
+        def fn(con: sqlite3.Connection, res: Result, _progress: Progress) -> None:
+            remote = _remote(con)
+            remote.remove(device_id)
+            res.status = remote.status()
+        self._run("remove", fn)
+
     def want_status(self) -> None:
         """The card is on screen: the backend's status, if the one we have is older than a minute."""
         if self.connected() and self._status_stale() and not self.busy():
@@ -247,6 +271,15 @@ class SyncLink(QObject):
                 self.copySaved.emit(res.path)
             else:
                 self.copyFailed.emit(res.message)
+        elif res.job in ("code", "devices") and res.error != "auth":  # these don't change the card's state
+            if res.job == "devices" and not res.error:
+                if self.status is not None:  # the card's list follows too: a phone that just joined shows at once
+                    self.status = {**self.status, "devices": res.devices or []}
+                self.devicesListed.emit(res.devices or [])
+            elif res.job == "code" and res.error:
+                self.codeFailed.emit(res.error, res.message)
+            elif res.job == "code":
+                self.codeMade.emit(res.code_made or {})
         elif res.error:
             self._failed(res)
         elif res.job in ("round", "games", "connect", "copy", "status"):

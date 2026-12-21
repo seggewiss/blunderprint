@@ -125,7 +125,7 @@ def copy_runtime(dst: Path) -> None:
             shutil.copy2(item, lib / item.name)
     site = lib / "site-packages"
     site.mkdir()
-    for pkg in ("chess", "shiboken6"):
+    for pkg in ("chess", "segno", "shiboken6"):
         shutil.copytree(SITE / pkg, site / pkg, ignore=ignore_cache)
     print("AI coach packages: " + ", ".join(copy_distributions("anthropic", site)))
     print("Bluetooth (electronic board) packages: " + ", ".join(copy_distributions("bleak", site)))
