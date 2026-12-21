@@ -421,6 +421,89 @@ def test_fetched_games_are_imported_once(tmp_path: Path, server: FakeServer) -> 
     assert a.execute("SELECT COUNT(*) FROM games").fetchone()[0] == 2
 
 
+def test_changes_waiting_and_games_already_here(tmp_path: Path, server: FakeServer) -> None:
+    a = device(tmp_path, "a")
+    assert sync.pending(a) == 0  # not syncing: no log at all
+    ra = join(a, server, "aa")
+    sync.run(a, ra)
+    assert sync.pending(a) == 0
+    first = a.execute("SELECT id FROM plan_tasks ORDER BY id LIMIT 1").fetchone()[0]
+    a.execute("UPDATE plan_tasks SET minutes = minutes + 5 WHERE id=?", (first,))
+    a.execute("UPDATE plan_tasks SET title = 'Read' WHERE id=?", (first,))  # the same row: one change
+    add_game(a)
+    a.commit()
+    assert sync.pending(a) == 1 + 1 + 8 + 1  # the task; the game, its 8 moves and its drill card
+    pgnio.import_text(a, game_pgn("Zz9Yy8Xx"), NAMES, source="lichess")  # fetched here before the backend did
+    server.add_inbox("https://lichess.org/Zz9Yy8Xx", game_pgn("Zz9Yy8Xx"))
+    server.add_inbox("https://lichess.org/Qq1Ww2Ee", game_pgn("Qq1Ww2Ee"))
+    done = sync.run(a, ra)
+    assert (len(done.new_games), done.known) == (1, 1)
+    assert sync.pending(a) == 1  # the game the inbox brought goes out as a game next round
+
+
+# ------------------------------------------------------------------ restoring a backup while syncing
+
+def test_a_restore_wins_everywhere_and_keeps_what_came_since(tmp_path: Path, server: FakeServer) -> None:
+    a, b = device(tmp_path, "a"), device(tmp_path, "b")
+    ra = join(a, server, "aa")
+    add_game(a)
+    sync.run(a, ra)
+    rb = join(b, server, "bb")
+    sync.run(b, rb)
+    saved = backup.make(a, where=tmp_path / "saved")
+    uid = a.execute("SELECT uid FROM plan_tasks ORDER BY id LIMIT 1").fetchone()[0]
+    before = task(a, uid)["title"]
+    a.execute("UPDATE plan_tasks SET title='Renamed after the backup' WHERE uid=?", (uid,))
+    a.execute("UPDATE games SET notes='A note after the backup'")
+    a.commit()
+    new_game = add_game(a, "Later123")
+    sync.run(a, ra)
+    sync.run(b, rb)
+    assert task(b, uid)["title"] == "Renamed after the backup"
+
+    kept = sync.keep_for_restore(a)
+    assert kept is not None
+    backup.restore(a, saved)
+    waiting = sync.after_restore(a, kept)
+    assert sync.connected(a) and waiting == sync.pending(a) > 0
+    assert task(a, uid)["title"] == before and a.execute("SELECT COUNT(*) FROM games").fetchone()[0] == 1
+    sync.run(a, ra)
+    sync.run(b, rb)
+    for con in (a, b):  # the backup's values on every device; the game added since back on this one too
+        assert task(con, uid)["title"] == before
+        assert con.execute("SELECT notes FROM games WHERE hash='https://lichess.org/AbCdEf12'").fetchone()[0] is None
+        assert con.execute("SELECT COUNT(*) FROM games").fetchone()[0] == 2
+        assert con.execute("SELECT COUNT(*) FROM moves WHERE game_id=(SELECT id FROM games WHERE hash LIKE "
+                           "'%Later123')").fetchone()[0] == 8
+    assert new_game and sync.pending(a) == 0
+
+
+def test_a_backup_from_before_syncing_keeps_the_rows_ids(tmp_path: Path, server: FakeServer) -> None:
+    a = device(tmp_path, "a")
+    a.execute("INSERT INTO training_log(date, area, minutes) VALUES ('2026-12-20', 'Drill', 15)")
+    a.commit()
+    saved = backup.make(a, where=tmp_path / "saved")  # no ids in it yet
+    ra = join(a, server, "aa")
+    sync.run(a, ra)
+    uid = a.execute("SELECT uid FROM training_log").fetchone()[0]
+    tasks = sum(1 for t, _k in server.rows if t == "plan_tasks")
+
+    kept = sync.keep_for_restore(a)
+    assert kept is not None
+    backup.restore(a, saved)
+    sync.after_restore(a, kept)
+    assert a.execute("SELECT uid FROM training_log").fetchone()[0] == uid
+    sync.run(a, ra)
+    assert sum(1 for t, _k in server.rows if t == "training_log") == 1  # the same row, not a second one
+    assert sum(1 for t, _k in server.rows if t == "plan_tasks") == tasks
+    assert a.execute("SELECT COUNT(*) FROM training_log").fetchone()[0] == 1
+    assert db.get(sync.DEVICE, a) == "aa" and sync.installed(a)
+
+
+def test_nothing_is_kept_for_a_restore_while_not_syncing(con: sqlite3.Connection) -> None:
+    assert sync.keep_for_restore(con) is None
+
+
 # ------------------------------------------------------------------ stopping, the copy
 
 def test_stopping_drops_the_log_and_the_token(tmp_path: Path, server: FakeServer) -> None:

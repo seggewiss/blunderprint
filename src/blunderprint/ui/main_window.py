@@ -39,6 +39,8 @@ from .progress import ProgressTab
 from .puzzles_tab import PuzzlesTab
 from .settings_tab import SettingsTab
 from .shell import PLACES, CoachPanel, PageStack, Rail, Toast, TopBar
+from .sync_card import when
+from .sync_link import SyncLink, failed_sources
 from .today import TRAIN_CARDS, TRAIN_PUZZLES, TRAIN_TITLE, TodayTab
 from .workers import AnalysisWorker, SyncWorker
 
@@ -64,7 +66,8 @@ class MainWindow(QMainWindow):
         self.progress_tab = ProgressTab()
         self.coach = CoachTab()
         self.plan = PlanTab()
-        self.settings = SettingsTab()
+        self.sync_link = SyncLink(self)  # Settings › Sync and devices: rounds with the player's own backend
+        self.settings = SettingsTab(link=self.sync_link)
 
         # Train: the four ways to train under one place
         self.train_tabs = QTabWidget()
@@ -171,6 +174,16 @@ class MainWindow(QMainWindow):
             lambda: self.request_analysis(self._counting([r[0] for r in db.db().execute(
                 "SELECT id FROM games ORDER BY date DESC")])))
         self.settings.openScope.connect(lambda: self._plan_page(self.plan.scope))
+        self.settings.syncNow.connect(lambda: self.sync_link.round(manual=True))
+        self.sync_link.gamesArrived.connect(self._games_arrived)
+        self.sync_link.gamesSynced.connect(self._backend_synced)
+        self.sync_link.gamesFailed.connect(self._backend_failed)
+        self.sync_link.pulled.connect(self._soon_refresh)
+        self.sync_link.copySaved.connect(lambda path: self.toast.show_message(
+            f"Saved the copy from {self._copy_time(path)} in your backups folder. Restore it with Restore a backup in "
+            "Your data.", seconds=10))
+        self.sync_link.copyFailed.connect(lambda msg: self.toast.show_message(f"Couldn't download the copy: {msg}",
+                                                                              seconds=10))
         self.progress_tab.openScope.connect(lambda: self._plan_page(self.plan.scope))
         self.games.openSettings.connect(lambda: self._open_setting(self.settings.sources_card))
         self.plan.scope.openSettings.connect(lambda: self._open_setting(self.settings.sources_card))
@@ -214,7 +227,9 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(4000, self._maybe_review)
         if "--selftest" not in sys.argv:
             QTimer.singleShot(3000, self._daily_backup)
-            if db.get("sync_on_start") == "1":
+            if self.sync_link.connected():  # a round now and every 5 minutes; the backend fetches the games
+                QTimer.singleShot(2000, self.sync_link.start)
+            elif db.get("sync_on_start") == "1":
                 QTimer.singleShot(2000, lambda: self.sync(quiet=True))
             if lichess.can_play():
                 QTimer.singleShot(2500, self.play.check_ongoing)  # a game left going on when the app was closed
@@ -318,6 +333,8 @@ class MainWindow(QMainWindow):
             Command("Play a game on Lichess", "Actions", lambda: self.go(self.play), words="opponent online"),
             Command("Ask the coach", "Actions", lambda: self.toggle_coach(True), keys="Ctrl J", words="ai claude chat"),
             Command("Sync games", "Actions", self.sync, words="import download chess.com lichess"),
+            *([Command("Sync now", "Actions", lambda: self.sync_link.round(manual=True), "Sync and devices",
+                       words="backend devices cloudflare upload")] if self.sync_link.connected() else []),
             Command("Games that count", "Actions", lambda: self._plan_page(self.plan.scope),
                     words="scope clocks time control bullet exclude filter"),
             Command("Paste PGN", "Actions", self._paste_pgn, words="import game"),
@@ -606,52 +623,102 @@ class MainWindow(QMainWindow):
     SYNC_SITES = (("chess.com", "chesscom_user"), ("lichess", "lichess_user"))
 
     def sync(self, site: str = "", quiet: bool = False) -> None:
-        """Sync games: every online source that's on in Settings and has a username (or just `site`). quiet: at
-        start-up, without asking for a username or showing a message box."""
+        """Sync games: every online source that's on in Settings and has a username (or just `site`). With sync on,
+        the backend fetches them and a round brings them here; without, or when the backend can't be reached, they're
+        fetched directly. quiet: at start-up, without asking for a username or showing a message box."""
         if self.sync_worker is not None and self.sync_worker.isRunning():
             return
+        if not site and self.sync_link.connected():
+            self.status.setText("Asking your backend for new games…")
+            self.sync_link.sync_games()
+            return
+        self.fetch_directly(site, quiet)
+
+    def _backend_failed(self, why: str) -> None:
+        """Sync games couldn't go through the backend: fetch from chess.com and Lichess directly, as without sync."""
+        self.status.setText("Can't reach your backend: fetching directly…")
+        self.status.setToolTip(why)
+        self.fetch_directly()
+
+    def _backend_synced(self, new: list, known: int, error: str) -> None:
+        """Sync games went through the backend. A source that turned the backend away (Lichess does when others on the
+        Worker's shared address are downloading) is fetched from this PC instead; the next round takes its games to
+        the other devices."""
+        failed = failed_sources(error)
+        if failed and self.fetch_directly("" if len(failed) > 1 else failed[0], earlier=(list(new), known)):
+            names = " and ".join(scope.ORIGIN_NAMES[s] for s in failed)
+            self.status.setText(f"Fetching from {names} directly…")
+            self.status.setToolTip(f"Your backend couldn't fetch from {names} just now ({error}), so this PC does.")
+            return
+        self._synced(new, known, error)
+
+    def fetch_directly(self, site: str = "", quiet: bool = False, earlier: tuple[list, int] = ([], 0)) -> bool:
+        """Fetch from chess.com and Lichess (or just `site`) on this PC. earlier: the games Sync games already brought
+        through the backend, counted in the same message. False when nothing was started."""
+        if self.sync_worker is not None and self.sync_worker.isRunning():
+            return False
         sc = scope.Scope.load()
         sites = [(s, key) for s, key in self.SYNC_SITES if sc.use[s] and (not site or s == site)]
         if not sites:
             if not quiet:
                 QMessageBox.information(self, "Sync games", "chess.com and Lichess are both off in Settings › Where "
                                         "your games come from, so there is nothing to sync.")
-            return
+            return False
         jobs = [(s, db.get(key).strip()) for s, key in sites if db.get(key).strip()]
         if not jobs:
             if quiet:
-                return
+                return False
             s, key = sites[0]  # the other one's name goes in Settings › Where your games come from
             name = scope.ORIGIN_NAMES[s]
             user, ok = QInputDialog.getText(self, "Sync games", f"Your {name} username (switch {name} off in "
                                             "Settings if you don't play there):")
             user = user.strip()
             if not ok or not user:
-                return
+                return False
             db.put(key, user)
             jobs = [(s, user)]
         months = int(db.get("sync_months") or 3)
         jobs3 = [(s, user, months if s == "chess.com" else (200 if months == 0 else min(500, 60 * months)))
                  for s, user in jobs]
+        before, known = earlier
         self.sync_worker = SyncWorker(jobs3, self)
         self.sync_worker.status.connect(self.status.setText)
-        self.sync_worker.finishedSync.connect(lambda new, dupes, error: self._synced(new, dupes, error, quiet))
+        self.sync_worker.finishedSync.connect(
+            lambda new, dupes, error: self._synced(before + new, known + dupes, error, quiet))
         self.status.setText(f"Connecting to {' and '.join(scope.ORIGIN_NAMES[s] for s, _u in jobs)}…")
         self.sync_worker.start()
+        return True
 
     def _synced(self, new: list, dupes: int, error: str, quiet: bool = False) -> None:
         if new or dupes:
             self.games.refresh()
             self._soon_refresh()
         if error:
-            self.status.setText(f"Sync failed: {error}")
+            came = f" {len(new)} new game(s) came in all the same." if new else ""  # from the sources that answered
+            self.status.setText(f"Sync failed: {error}{came}")
             if not quiet:
-                QMessageBox.warning(self, "Sync", f"Sync failed: {error}")
+                QMessageBox.warning(self, "Sync", f"Sync failed: {error}{came}")
         else:
             self.status.setText(f"Sync done: {len(new)} new game(s), {dupes} already here.")
         counting = self._counting(new)
         if counting and db.get("auto_analyze") == "1":
             self.request_analysis(counting)  # games that don't count are analysed only when you ask
+
+    def _games_arrived(self, ids: list) -> None:
+        """New games a sync round brought by itself: say so for 6 seconds, analyse the ones that count."""
+        self.games.refresh()
+        self._soon_refresh()
+        counting = self._counting(ids)
+        analyse = bool(counting) and db.get("auto_analyze") == "1"
+        if analyse:
+            self.request_analysis(counting)
+        self.toast.show_message(new_games_text(db.db(), ids, analyse), seconds=6,
+                                action=("Show", lambda: self.go(self.games)))
+
+    @staticmethod
+    def _copy_time(path) -> str:
+        made = backup.taken(path)
+        return when(made) if made else path.name
 
     def _counting(self, ids: list) -> list:
         return scope.counting_ids(db.db(), list(ids))
@@ -670,6 +737,7 @@ class MainWindow(QMainWindow):
             self.worker.wait(5000)
         if self.sync_worker is not None and self.sync_worker.isRunning():
             self.sync_worker.wait(3000)
+        self.sync_link.shutdown()
         self.puzzles.shutdown()
         self.drill.shutdown()
         self.endgames.shutdown()
@@ -678,6 +746,19 @@ class MainWindow(QMainWindow):
         eboard_controller().shutdown()
         awake.request().release()  # Windows gets its own screen lock back
         super().closeEvent(e)
+
+
+def new_games_text(con, ids: list, analysing: bool) -> str:
+    """'2 new games from Lichess. Analysing them now.'"""
+    found = [r[0] for r in con.execute(
+        f"SELECT DISTINCT COALESCE(origin, 'otb') FROM games WHERE id IN ({','.join('?' * len(ids))}) ORDER BY 1",
+        list(ids))]
+    names = [scope.ORIGIN_NAMES.get(str(o)) or str(o) for o in found]
+    n = len(ids)
+    text = f"{n} new game{'s' if n != 1 else ''}" + (f" from {' and '.join(names)}" if names else "") + "."
+    if analysing:
+        text += f" Analysing {'them' if n != 1 else 'it'} now."
+    return text
 
 
 def _excepthook(kind, value, tb) -> None:

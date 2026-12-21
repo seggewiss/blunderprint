@@ -29,12 +29,21 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import __version__, analysis, awake, backup, coach, db, export, human, lichess, scope, srs
+from .. import __version__, analysis, awake, backup, coach, db, export, human, lichess, scope, srs, sync
 from . import theme
 from .charts import card
 from .eboard_link import available as eboard_available
 from .eboard_link import controller as eboard_controller
 from .export_dialog import ExportDialog, all_games_scope
+from .sync_card import SyncCard, when
+from .sync_link import SyncLink
+
+SOURCES_INTRO = ("Sync games fetches every source that's on. A source that's off isn't synced, and its games are hidden "
+                 "and don't count. Nothing is deleted: tick it again and they're back.")
+SOURCES_INTRO_SYNCED = ("Your backend fetches every source that's on every hour, also while this PC is off; Sync games "
+                        "in Games fetches now. A source that's off isn't synced, and its games are hidden and don't "
+                        "count. Nothing is deleted: tick it again and they're back.")
+SYNCS_ITSELF = "This PC syncs when it starts and every 5 minutes while it's open."
 
 
 class SourceRow(QFrame):
@@ -92,12 +101,9 @@ class SourceRow(QFrame):
 def _when(iso: str) -> str:
     """'today at 09:12', 'yesterday at 18:40', '12 Dec at 10:03'."""
     try:
-        t = dt.datetime.fromisoformat(iso)
+        return when(dt.datetime.fromisoformat(iso))
     except ValueError:
         return ""
-    days = (dt.date.today() - t.date()).days
-    day = "today" if days == 0 else "yesterday" if days == 1 else f"{t.day} {t:%b}"
-    return f"{day} at {t:%H:%M}"
 
 
 class SettingsTab(QWidget):
@@ -106,9 +112,11 @@ class SettingsTab(QWidget):
     openScope = Signal()            # Plan › Games that count
     undoable = Signal(str, object)  # toast text, a function that takes the action back
     notice = Signal(str)            # a short message for the toast
+    syncNow = Signal()              # a backup was restored while syncing: send it
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, link: SyncLink | None = None):
         super().__init__(parent)
+        self.link = link or SyncLink(self)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         scroll = QScrollArea()
@@ -120,10 +128,12 @@ class SettingsTab(QWidget):
         root.setContentsMargins(24, 16, 24, 16)
         root.setSpacing(16)
 
-        c, l = card("Where your games come from", "Sync games fetches every source that's on. A source that's off "
-                    "isn't synced, and its games are hidden and don't count. Nothing is deleted: tick it again and "
-                    "they're back.")
+        c, l = card("Where your games come from")
         self.sources_card = c
+        self.sources_intro = QLabel(SOURCES_INTRO)
+        self.sources_intro.setObjectName("muted")
+        self.sources_intro.setWordWrap(True)
+        l.addWidget(self.sources_intro)
         def label(text: str) -> QLabel:
             lab = QLabel(text)
             lab.setFixedWidth(160)
@@ -162,15 +172,27 @@ class SettingsTab(QWidget):
         f.addRow(label("Sync history"), self.months)
         self.sync_on_start = QCheckBox("Sync when the app starts")
         self.sync_on_start.setToolTip("Fetch new games from the sources that are on each time Blunderprint starts.")
-        f.addRow("", self.sync_on_start)
+        self.syncs_itself = QLabel(SYNCS_ITSELF)  # with sync on, instead of the box
+        self.syncs_itself.setObjectName("muted")
+        when_box = QHBoxLayout()
+        when_box.setContentsMargins(0, 0, 0, 0)
+        when_box.addWidget(self.sync_on_start)
+        when_box.addWidget(self.syncs_itself)
+        when_box.addStretch(1)
+        f.addRow("", when_box)
         l.addLayout(f)
-        link = QLabel(f"Which games count for training is set in <a href='scope' style='color:{theme.ACCENT_TEXT}'>"
-                      "Plan › Games that count</a>.")
-        link.setObjectName("muted")
-        link.linkActivated.connect(lambda _h: self.openScope.emit())
-        l.addWidget(link)
+        scope_link = QLabel(f"Which games count for training is set in <a href='scope' "
+                            f"style='color:{theme.ACCENT_TEXT}'>Plan › Games that count</a>.")
+        scope_link.setObjectName("muted")
+        scope_link.linkActivated.connect(lambda _h: self.openScope.emit())
+        l.addWidget(scope_link)
         root.addWidget(c)
         self._sections: list[tuple[str, QWidget]] = [("Where your games come from: sources, names, sync", c)]
+
+        self.sync_card = SyncCard(self.link)
+        root.addWidget(self.sync_card)
+        self._sections.append(("Sync and devices: your backend, devices and copies", self.sync_card))
+        self.link.changed.connect(self._sync_texts)
 
         c, l = card("Lichess", "Connect your Lichess account to play games in the Play tab, and so the puzzles you "
                                "solve count on Lichess (puzzle rating, puzzle dashboard) and Lichess only sends puzzles "
@@ -475,6 +497,8 @@ class SettingsTab(QWidget):
         self._sources_text()
         self.months.setValue(int(db.get("sync_months") or 3))
         self.sync_on_start.setChecked(db.get("sync_on_start") == "1")
+        self._sync_texts()
+        self.sync_card.refresh()
         self.engine.setText(db.get("engine_path"))
         self.depth.setValue(int(db.get("depth") or 16))
         self.movetime.setValue(float(db.get("movetime") or 1.0))
@@ -515,6 +539,13 @@ class SettingsTab(QWidget):
         self.saved.setText("")
 
     # ------------------------------------------------------------------ where your games come from
+    def _sync_texts(self) -> None:
+        """With sync on, the backend fetches the games and this PC syncs by itself: the card says so."""
+        on = self.link.connected()
+        self.sources_intro.setText(SOURCES_INTRO_SYNCED if on else SOURCES_INTRO)
+        self.sync_on_start.setVisible(not on)
+        self.syncs_itself.setVisible(on)
+
     def _sources_text(self) -> None:
         con = db.db()
         sc = scope.Scope.load(con)
@@ -966,22 +997,33 @@ class SettingsTab(QWidget):
             return
         from pathlib import Path
         chosen = Path(path)
-        when = backup.taken(chosen)
-        name = f"the backup of {when:%d %b %Y, %H:%M}" if when else chosen.name
-        if QMessageBox.question(
-                self, "Restore", f"Replace everything in the app with {name}? Your games, drill cards and training "
-                "log go back to how they were then.\n\nA copy of how things are now is made first, so you can go "
-                "back.") != QMessageBox.StandardButton.Yes:
+        taken = backup.taken(chosen)
+        name = f"the backup of {taken:%d %b %Y, %H:%M}" if taken else chosen.name
+        con = db.db()
+        kept = sync.keep_for_restore(con)  # None while not syncing
+        if kept is None:
+            question = (f"Replace everything in the app with {name}? Your games, drill cards and training log go back "
+                        "to how they were then.")
+        else:
+            question = (f"Put everything back to {name}, on every device you sync? Your games, drill cards and "
+                        "training log go back to how they were then; what was added since stays.")
+        if QMessageBox.question(self, "Restore", question + "\n\nA copy of how things are now is made first, so you "
+                                "can go back.") != QMessageBox.StandardButton.Yes:
             return
         try:
-            safety = backup.restore(db.db(), chosen)
+            safety = backup.restore(con, chosen)
+            if kept is not None:
+                sync.after_restore(con, kept)
         except Exception as exc:
             QMessageBox.warning(self, "Restore", f"Couldn't restore that file: {exc}")
             return
         awake.request().follow(db.get("keep_awake") == "1")  # the backup's Screen lock choice
         self.refresh()
         self.changed.emit()
-        QMessageBox.information(self, "Restore", f"Restored {name}. How things were before is saved as "
+        if kept is not None:
+            self.syncNow.emit()
+        sent = " Sync sends it to your backend now." if kept is not None else ""
+        QMessageBox.information(self, "Restore", f"Restored {name}.{sent} How things were before is saved as "
                                 f"{safety.name}, in case you want it back.")
 
     def _save_text(self, title: str, name: str, filt: str, make) -> None:
