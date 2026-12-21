@@ -121,5 +121,6 @@ qt_api = "pyside6"
 markers = [
     "engine: needs a Stockfish binary (skipped when none is found)",
     "network: talks to lichess.org or chess.com (deselected in CI)",
+    "backend: talks to a sync backend run with wrangler dev (skipped unless BLUNDERPRINT_TEST_BACKEND is set)",
 ]
 filterwarnings = ["error::DeprecationWarning:blunderprint.*"]

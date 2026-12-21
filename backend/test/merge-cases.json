@@ -1,0 +1,77 @@
+{
+  "about": "How the backend merges a pushed row into the row it has: per column, the highest (stamp, device) wins. Read by backend/test/merge.test.ts and tests/test_sync.py, so the Worker and the Python stand-in agree.",
+  "cases": [
+    {
+      "name": "a new row is taken whole",
+      "device": "aa",
+      "before": null,
+      "change": {"d": {"title": "Tactics", "minutes": 30, "_deleted": 0}, "s": {"title": 5, "minutes": 5, "_deleted": 5}},
+      "after": {"d": {"title": "Tactics", "minutes": 30, "_deleted": 0}, "s": {"title": [5, "aa"], "minutes": [5, "aa"], "_deleted": [5, "aa"]}},
+      "changed": true
+    },
+    {
+      "name": "each column keeps its newest value",
+      "device": "bb",
+      "before": {"d": {"title": "Tactics", "minutes": 30}, "s": {"title": [10, "aa"], "minutes": [10, "aa"]}},
+      "change": {"d": {"title": "Endgames", "minutes": 45}, "s": {"title": 12, "minutes": 8}},
+      "after": {"d": {"title": "Endgames", "minutes": 30}, "s": {"title": [12, "bb"], "minutes": [10, "aa"]}},
+      "changed": true
+    },
+    {
+      "name": "the same stamp: the higher device id wins",
+      "device": "bb",
+      "before": {"d": {"value": "x"}, "s": {"value": [7, "aa"]}},
+      "change": {"d": {"value": "y"}, "s": {"value": 7}},
+      "after": {"d": {"value": "y"}, "s": {"value": [7, "bb"]}},
+      "changed": true
+    },
+    {
+      "name": "the same stamp from a lower device id loses",
+      "device": "aa",
+      "before": {"d": {"value": "y"}, "s": {"value": [7, "bb"]}},
+      "change": {"d": {"value": "x"}, "s": {"value": 7}},
+      "after": {"d": {"value": "y"}, "s": {"value": [7, "bb"]}},
+      "changed": false
+    },
+    {
+      "name": "a change sent twice changes nothing",
+      "device": "aa",
+      "before": {"d": {"value": "x"}, "s": {"value": [7, "aa"]}},
+      "change": {"d": {"value": "x"}, "s": {"value": 7}},
+      "after": {"d": {"value": "x"}, "s": {"value": [7, "aa"]}},
+      "changed": false
+    },
+    {
+      "name": "a delete stays when an older edit arrives",
+      "device": "aa",
+      "before": {"d": {"title": "Tactics", "_deleted": 1}, "s": {"title": [3, "bb"], "_deleted": [9, "bb"]}},
+      "change": {"d": {"title": "Openings"}, "s": {"title": 6}},
+      "after": {"d": {"title": "Openings", "_deleted": 1}, "s": {"title": [6, "aa"], "_deleted": [9, "bb"]}},
+      "changed": true
+    },
+    {
+      "name": "a row inserted again after its delete is back",
+      "device": "aa",
+      "before": {"d": {"title": "Tactics", "_deleted": 1}, "s": {"title": [3, "bb"], "_deleted": [9, "bb"]}},
+      "change": {"d": {"title": "Tactics", "_deleted": 0}, "s": {"title": 11, "_deleted": 11}},
+      "after": {"d": {"title": "Tactics", "_deleted": 0}, "s": {"title": [11, "aa"], "_deleted": [11, "aa"]}},
+      "changed": true
+    },
+    {
+      "name": "stamp 0 (a first upload) loses to any value there, and fills the columns that aren't",
+      "device": "cc",
+      "before": {"d": {"value": "x"}, "s": {"value": [4, "aa"]}},
+      "change": {"d": {"value": "z", "note": "new"}, "s": {"value": 0, "note": 0}},
+      "after": {"d": {"value": "x", "note": "new"}, "s": {"value": [4, "aa"], "note": [0, "cc"]}},
+      "changed": true
+    },
+    {
+      "name": "a column without a stamp counts as stamp 0",
+      "device": "aa",
+      "before": null,
+      "change": {"d": {"value": null}, "s": {}},
+      "after": {"d": {"value": null}, "s": {"value": [0, "aa"]}},
+      "changed": true
+    }
+  ]
+}

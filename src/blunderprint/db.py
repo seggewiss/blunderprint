@@ -293,6 +293,9 @@ ADDED_COLUMNS = [
     ("games", "excluded", "INTEGER"),      # 1: you left the game out of training (scope.py)
     ("games", "origin", "TEXT"),           # chess.com, lichess or otb (scope.origin_of)
     ("games", "clock", "TEXT"),            # the clock as players say it: 15+10 (scope.clock_label)
+    # A row's id on every device (docs/sync.md); set by sync.py once the device syncs, NULL until then
+    *((table, "uid", "TEXT") for table in ("training_log", "plan_tasks", "milestones", "resources", "coach_reviews",
+                                           "coach_chats", "puzzle_attempts", "endgame_attempts")),
 ]
 
 
@@ -331,13 +334,19 @@ def init(con: sqlite3.Connection) -> None:
                 )
     _migrate(con, plan)
     con.commit()
+    from . import sync  # local import: sync imports db
+    sync.resume(con)  # while syncing: the change log's triggers for the tables as they are now
 
 
 def _migrate(con: sqlite3.Connection, plan) -> None:
     """Bring older databases up to date without touching what the player changed themselves."""
+    from . import endgames, scope
+    endgames.init(con)  # its table first: it gets an added column too
     for table, column, kind in ADDED_COLUMNS:
         if column not in {r[1] for r in con.execute(f"PRAGMA table_info({table})")}:
             con.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+        if column == "uid":
+            con.execute(f"CREATE UNIQUE INDEX IF NOT EXISTS {table}_uid ON {table}(uid)")
     # 1.3: the puzzle tasks now run in the app's Puzzles tab
     con.execute("UPDATE plan_tasks SET detail=? WHERE detail=?", (plan._PUZZLES, plan.PUZZLES_V1))
     con.execute("UPDATE plan_tasks SET title=? WHERE title=? AND detail=?",
@@ -355,8 +364,6 @@ def _migrate(con: sqlite3.Connection, plan) -> None:
     for old, new in plan.LEGACY_AREAS.items():
         con.execute("UPDATE plan_tasks SET area=? WHERE area=?", (new, old))
         con.execute("UPDATE training_log SET area=? WHERE area=?", (new, old))
-    from . import endgames, scope
-    endgames.init(con)
     scope.backfill(con)  # games imported before origins and clocks were stored
     # 1.3: Yusupov's series goes by colour (1s, then 2s, then 3s), not by title
     for phase, old, new in plan.MILESTONE_FIXES:
