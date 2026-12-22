@@ -23,6 +23,8 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             if (round.state == "removed") cancel(applicationContext)
             else if (round.newGames > 0) AnalysisWorker.scheduleIfEnabled(applicationContext)
         }
+        // The home-screen card shows what the round may have changed.
+        TodayWidget.refresh(applicationContext)
         // A failed round is not retried now: the next period tries again.
         return Result.success()
     }

@@ -134,7 +134,8 @@ def _first_sentence(text: str) -> str:
 def _today() -> dict:
     con = db.db()
     day = dt.date.today()
-    n = stats.drill_due(con)
+    set_aside = training.stored_level(con) is not None  # as the phone's Drill counts (no Maia here)
+    n = stats.drill_due(con, set_aside=set_aside)
     fresh = con.execute("SELECT origin FROM games WHERE imported_at >= ?",
                         ((day - dt.timedelta(days=1)).isoformat(),)).fetchall()
     origins = {r[0] or "otb" for r in fresh}
@@ -154,7 +155,7 @@ def _today() -> dict:
         cat = f[0] if f else "Hung a piece"
         focus_title, advice, _theme = plan.FOCUS[cat]
         focus_text = _first_sentence(advice)
-    hero_title, hero_line = training.hero(con)
+    hero_title, hero_line = training.hero(con, set_aside)
     return {
         "date": f"{day:%a} {day.day} {day:%b}",
         "hero_title": hero_title,

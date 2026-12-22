@@ -73,6 +73,7 @@ import kotlin.math.roundToInt
  * the board (it doesn't take moves), the step row, the evaluation graph, the detail words, and the tabs Moves, My
  * mistakes and My notes. [view] is null while the game loads. [progress] is the analysis's words while it runs, or
  * null. [categories] is the category sheet of a mistake, loaded by [onOpenCategories]. [saved] is the core's "Saved".
+ * [backLabel] names where the back arrow goes, for screen readers.
  */
 @Composable
 fun GameScreen(
@@ -90,9 +91,16 @@ fun GameScreen(
     onCategory: (Int, String) -> Unit,
     onNotes: (String) -> Unit,
     error: String? = null,
+    backLabel: String = "Back to Games",
 ) {
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        GameTop(title = view?.title.orEmpty(), menu = view?.menu.orEmpty(), onBack = onBack, onMenu = onMenu)
+        GameTop(
+            title = view?.title.orEmpty(),
+            menu = view?.menu.orEmpty(),
+            backLabel = backLabel,
+            onBack = onBack,
+            onMenu = onMenu,
+        )
         if (view == null) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = ProgressColor)
@@ -126,14 +134,20 @@ fun GameScreen(
 
 /** The top bar: the back arrow, the game's title and the overflow menu when there is one. */
 @Composable
-private fun GameTop(title: String, menu: List<GameMenuItem>, onBack: () -> Unit, onMenu: (String) -> Unit) {
+private fun GameTop(
+    title: String,
+    menu: List<GameMenuItem>,
+    backLabel: String,
+    onBack: () -> Unit,
+    onMenu: (String) -> Unit,
+) {
     var open by remember { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = onBack, modifier = Modifier.size(44.dp)) {
-            Icon(painter = painterResource(R.drawable.ic_back), contentDescription = "Back to Games", tint = TextColor)
+            Icon(painter = painterResource(R.drawable.ic_back), contentDescription = backLabel, tint = TextColor)
         }
         Text(
             title,

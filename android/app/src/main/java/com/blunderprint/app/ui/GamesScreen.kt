@@ -71,6 +71,7 @@ fun GamesScreen(
     onToastShown: () -> Unit,
     onToday: () -> Unit,
     onTrain: () -> Unit,
+    onProgress: () -> Unit,
     onPlan: () -> Unit,
 ) {
     val snackbar = remember { SnackbarHostState() }
@@ -89,6 +90,7 @@ fun GamesScreen(
                 onToday = onToday,
                 onTrain = onTrain,
                 onGames = {},
+                onProgress = onProgress,
                 onPlan = onPlan,
             )
         },

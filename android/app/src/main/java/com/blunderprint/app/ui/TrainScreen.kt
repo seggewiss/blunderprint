@@ -40,6 +40,7 @@ fun TrainScreen(
     onBooks: () -> Unit,
     onToday: () -> Unit,
     onGames: () -> Unit,
+    onProgress: () -> Unit,
     onPlan: () -> Unit,
     handoff: EboardHandoff? = null,
     onPlay: () -> Unit = {},
@@ -86,7 +87,14 @@ fun TrainScreen(
             }
             notice?.let { Text(it, fontSize = 14.sp, color = TextColor) }
         }
-        PlacesBar(selected = Place.TRAIN, onToday = onToday, onTrain = {}, onGames = onGames, onPlan = onPlan)
+        PlacesBar(
+            selected = Place.TRAIN,
+            onToday = onToday,
+            onTrain = {},
+            onGames = onGames,
+            onProgress = onProgress,
+            onPlan = onPlan,
+        )
     }
 }
 

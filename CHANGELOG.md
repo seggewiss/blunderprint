@@ -59,6 +59,7 @@ All notable changes to Blunderprint are listed here. The format follows
   syncing on this PC…* asks first; your games stay here and the backend keeps what it has.
 - Phone: Books — photograph a page of an exercise book, check the diagrams it read, and solve them; missed exercises
   come back in the Drill.
+- Phone: Progress with the PC's charts, the coach's weekly review to read, and a home-screen card with today's drill and tasks.
 
 ### Changed
 

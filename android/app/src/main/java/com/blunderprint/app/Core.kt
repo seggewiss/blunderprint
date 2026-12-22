@@ -38,6 +38,8 @@ object Core {
     private const val BOOKS = "blunderprint.mobile_books"
     private const val SETUP = "blunderprint.mobile_setup"
     private const val RECORD = "blunderprint.mobile_record"
+    private const val PROGRESS = "blunderprint.mobile_progress"
+    private const val WIDGET = "blunderprint.mobile_widget"
 
     /** The diagram model the scan reads: built into the app's assets by tools/build_android.py. */
     private const val MODEL_ASSET = "diagrams.npz"
@@ -474,6 +476,22 @@ object Core {
 
     /** Saves the game with [result] ("1-0", "1/2-1/2", "0-1" or "*"); the answer is the saved card. */
     suspend fun recordSave(result: String): RecordSavedView = parseRecordSaved(call(RECORD, "record_save", result))
+
+    // ---- Progress and the coach's review (blunderprint.mobile_progress): read-only on the phone
+
+    /**
+     * The Progress screen for one time control ([tc]: "all", "rapid", ...) and the last [last] games (0 for all games).
+     */
+    suspend fun progressScreen(tc: String, last: Int): ProgressView =
+        parseProgress(call(PROGRESS, "progress_screen", tc, last))
+
+    /** One coach review to read: the latest when [uid] is "", else that one. */
+    suspend fun coachReview(uid: String): CoachReview = parseCoachReview(call(PROGRESS, "coach_review", uid))
+
+    // ---- Home-screen card (blunderprint.mobile_widget)
+
+    /** The card's three lines: its title, the cards due and today's tasks. */
+    suspend fun widgetView(): WidgetView = parseWidget(call(WIDGET, "widget_view"))
 
     // ---- Lichess sign-in (blunderprint.mobile_lichess)
 

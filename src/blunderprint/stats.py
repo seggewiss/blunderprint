@@ -178,10 +178,14 @@ def area_minutes(con: sqlite3.Connection, days: int = 28) -> Counter:
     return c
 
 
-def drill_due(con: sqlite3.Connection, capped: bool = True) -> int:
-    """Due drill cards: own mistakes plus missed Lichess puzzles. capped: no more than today's limit still allows."""
+def drill_due(con: sqlite3.Connection, capped: bool = True, set_aside: bool | None = None) -> int:
+    """Due drill cards: own mistakes plus missed Lichess puzzles. capped: no more than today's limit still allows.
+    set_aside: leave out the cards only an engine can fix (None: when Maia is here to say which, as on the PC; the
+    phone has no Maia and passes whether the PC stored solutions for it)."""
     today = dt.date.today().isoformat()
-    hide = f" AND NOT {human.SET_ASIDE}" if human.level_for(con) is not None else ""
+    if set_aside is None:
+        set_aside = human.level_for(con) is not None
+    hide = f" AND NOT {human.SET_ASIDE}" if set_aside else ""
     cond, params = scope.where(con)
     own = con.execute(
         f"""SELECT COUNT(*) FROM drill d JOIN games g ON g.id = d.game_id
