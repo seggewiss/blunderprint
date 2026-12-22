@@ -14,11 +14,15 @@ import android.bluetooth.BluetoothStatusCodes
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -74,6 +78,29 @@ object Pegasus {
     private var name = ""
     private var dumped = false          // the board answered the position request on this connection
     private var announced = false       // "connected" was reported for this connection
+    private var lastState = "off"       // the connection state last reported
+    private var watching = false        // the Bluetooth on/off receiver is registered
+
+    /**
+     * Bluetooth switched off or on in the system: off stops the search and says so; on clears "Bluetooth is off"
+     * and, when the user wanted the board, searches again.
+     */
+    private val bluetoothState = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)) {
+                BluetoothAdapter.STATE_OFF -> if (wanted || scanning || gatt != null) {
+                    val keep = wanted
+                    disconnectQuietly()
+                    wanted = keep
+                    report("bluetooth_off")
+                }
+                BluetoothAdapter.STATE_ON -> when {
+                    wanted -> connect(context)
+                    lastState == "bluetooth_off" -> report("off")
+                }
+            }
+        }
+    }
 
     private const val SLOW_AFTER_MS = 10_000L
     private const val WRITE_WAIT_MS = 1_000L
@@ -103,6 +130,7 @@ object Pegasus {
     fun connect(context: Context) {
         val app = context.applicationContext
         appContext = app
+        watchBluetooth(app)
         if (!hasPermission(app)) {
             report("no_permission")
             return
@@ -126,6 +154,22 @@ object Pegasus {
             session = Core.eboardSession()
             startScan(adapter)
         }
+    }
+
+    private fun watchBluetooth(app: Context) {
+        if (watching) return
+        watching = true
+        ContextCompat.registerReceiver(
+            app, bluetoothState, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+    }
+
+    /** Bluetooth went off: the search and the connection stop at once (nothing can be written to the board). */
+    private fun disconnectQuietly() {
+        wanted = false
+        connectJob?.cancel()
+        stopScan()
+        closeGatt(gatt)
     }
 
     /** Lets go of the board: its lights go off, the connection closes, and the app doesn't connect again by itself. */
@@ -452,6 +496,7 @@ object Pegasus {
 
     /** Reports a connection state through the core, and tells the screens that the line may have changed. */
     private fun report(state: String, boardName: String = "", detail: String = "") {
+        lastState = state
         scope.launch {
             Core.eboardConnection(state, boardName, detail)
             changeCount.value++
