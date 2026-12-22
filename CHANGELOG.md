@@ -55,6 +55,7 @@ All notable changes to Blunderprint are listed here. The format follows
   minutes. The card shows whether you're up to date, the day's share of the free limit, your devices and a copy of
   your library kept there once a day (the last 14), which *Download a copy…* saves among your backups. *Stop
   syncing on this PC…* asks first; your games stay here and the backend keeps what it has.
+- Phone: Progress with the PC's charts, the coach's weekly review to read, and a home-screen card with today's drill and tasks.
 
 ### Changed
 
