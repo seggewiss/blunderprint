@@ -43,14 +43,14 @@ def _s(n: int) -> str:
     return "" if n == 1 else "s"
 
 
-def train_cards(con: sqlite3.Connection) -> int:
-    """How many drill cards a Train 10 min session starts with."""
-    return min(stats.drill_due(con), TRAIN_CARDS)
+def train_cards(con: sqlite3.Connection, set_aside: bool | None = None) -> int:
+    """How many drill cards a Train 10 min session starts with (set_aside: see stats.drill_due)."""
+    return min(stats.drill_due(con, set_aside=set_aside), TRAIN_CARDS)
 
 
-def hero(con: sqlite3.Connection) -> tuple[str, str]:
-    """Today's training box: its title and the line under it."""
-    cards = train_cards(con)
+def hero(con: sqlite3.Connection, set_aside: bool | None = None) -> tuple[str, str]:
+    """Today's training box: its title and the line under it (set_aside: see stats.drill_due)."""
+    cards = train_cards(con, set_aside)
     minutes = round(cards * 0.75 + TRAIN_PUZZLES)
     if cards:
         return "Ready to train", f"{cards} drill card{_s(cards)} and {TRAIN_PUZZLES} puzzles · about {minutes} min"

@@ -1263,6 +1263,7 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     onNotes = { text -> scope.launch { gameSaved = Core.gameNotes(text) } },
+                    backLabel = if (gameBack == Screen.PROGRESS) "Back to Progress" else "Back to Games",
                 )
                 Screen.PLAN -> PlanScreen(
                     plan = plan,

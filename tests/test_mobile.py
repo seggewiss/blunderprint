@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from tests.test_sync import CODE, FakeRemote, FakeServer, device, game_pgn
 
-from blunderprint import mobile, pgnio, secret, sync, sync_words
+from blunderprint import db, human, mobile, pgnio, secret, sync, sync_words
 
 ADDRESS = "sync.example.workers.dev"
 
@@ -167,6 +167,16 @@ def test_today_ticks_a_task_off_and_takes_it_back(con) -> None:
     assert ticked["week_minutes"] == before + 20 and ticked["rest_day"] == ""
     undone = json.loads(mobile.tick(task_id, False))
     assert undone["tasks"][0]["done"] is False and undone["week_minutes"] == before
+
+
+def test_todays_cards_leave_out_a_card_set_aside_for_the_pcs_level(con, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(human, "level_for", lambda *_args, **_kw: None)  # the phone has no Maia
+    gid = pgnio.import_text(con, game_pgn("aside1"), ["me"])[0][0]
+    for ply, uci in ((3, "e2e4"), (5, None)):  # at ply 5 only an engine finds the fix: set aside on the PC
+        con.execute("INSERT INTO drill(game_id, ply, due) VALUES (?,?,?)", (gid, ply, db.today()))
+        con.execute("INSERT INTO drill_human(game_id, ply, level, uci) VALUES (?,?,?,?)", (gid, ply, 1500, uci))
+    con.commit()
+    assert json.loads(mobile.today())["hero_line"].startswith("1 drill card and ")
 
 
 # ------------------------------------------------------------------ secrets and words
