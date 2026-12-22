@@ -32,6 +32,9 @@ object Core {
     private const val GAMES = "blunderprint.mobile_games"
     private const val PLAN = "blunderprint.mobile_plan"
     private const val ANALYSIS = "blunderprint.mobile_analysis"
+    private const val EBOARD = "blunderprint.mobile_eboard"
+    private const val LICHESS = "blunderprint.mobile_lichess"
+    private const val PLAY = "blunderprint.mobile_play"
 
     private val dispatcher = Executors.newSingleThreadExecutor { Thread(it, "python") }.asCoroutineDispatcher()
     // A game's analysis takes half a minute; it runs here so the screens' calls on "python" never wait for it.
@@ -290,6 +293,89 @@ object Core {
     suspend fun analysisFinish(analysed: Int, skipped: Int) {
         call(ANALYSIS, "analysis_finish", analysed, skipped)
     }
+
+    // ---- Electronic board (blunderprint.mobile_eboard): the Pegasus. Kotlin moves the bytes (Pegasus.kt).
+
+    suspend fun eboardSession(): EboardSession = parseEboardSession(call(EBOARD, "eboard_session"))
+
+    /** Reports a connection [state] ("searching", "connected", "lost", ...) with the board's [name]; the answer is the status line. */
+    suspend fun eboardConnection(state: String, name: String = "", detail: String = ""): EboardStatus =
+        parseEboardStatus(call(EBOARD, "eboard_connection", state, name, detail))
+
+    /** One notification's bytes, as hex. The answer says whether the position came and whether a move may be complete. */
+    suspend fun eboardFeed(hex: String): EboardFeed = parseEboardFeed(call(EBOARD, "eboard_feed", hex))
+
+    /** After the board settles: the move it made ("" for none). */
+    suspend fun eboardDetect(): EboardDetect = parseEboardDetect(call(EBOARD, "eboard_detect"))
+
+    /** The position on the screen: [fen] "" when no board screen is open, which turns the lights off. */
+    suspend fun eboardPosition(fen: String, lastMove: String, interactive: Boolean): EboardLeds =
+        parseEboardLeds(call(EBOARD, "eboard_position", fen, lastMove, interactive))
+
+    suspend fun eboardStatus(): EboardStatus = parseEboardStatus(call(EBOARD, "eboard_status"))
+
+    suspend fun eboardSettings(): EboardSettings = parseEboardSettings(call(EBOARD, "eboard_settings"))
+
+    suspend fun eboardRemember(address: String, name: String) {
+        call(EBOARD, "eboard_remember", address, name)
+    }
+
+    suspend fun eboardForget(): EboardSettings = parseEboardSettings(call(EBOARD, "eboard_forget"))
+
+    suspend fun eboardHandoff(on: Boolean): EboardHandoff = parseEboardHandoff(call(EBOARD, "eboard_handoff", on))
+
+    // ---- Lichess sign-in (blunderprint.mobile_lichess)
+
+    suspend fun lichessSettings(): LichessSettings = parseLichessSettings(call(LICHESS, "lichess_settings"))
+
+    /** Starts the sign-in on Lichess's page; the answer is the url to open in the browser. */
+    suspend fun lichessConnect(): String = JSONObject(call(LICHESS, "lichess_connect")).optString("url")
+
+    suspend fun lichessPoll(): LichessPoll = parseLichessPoll(call(LICHESS, "lichess_poll"))
+
+    suspend fun lichessStop(): LichessSettings = parseLichessSettings(call(LICHESS, "lichess_stop"))
+
+    suspend fun lichessDisconnect(): LichessSettings = parseLichessSettings(call(LICHESS, "lichess_disconnect"))
+
+    // ---- Play on Lichess (blunderprint.mobile_play)
+
+    suspend fun playScreen(): PlaySetup = parsePlaySetup(call(PLAY, "play_screen"))
+
+    /** Continues the Lichess game that's still going on (the setup's "Continue it"). */
+    suspend fun playResume(): PlayView = parsePlayView(call(PLAY, "play_resume"))
+
+    /** Starts a game. [opponent] is "seek", "friend" or "ai"; [clock] like "15+10"; [colour] an id of the setup's colours. */
+    suspend fun playStart(
+        opponent: String,
+        clock: String,
+        rated: Boolean,
+        friend: String,
+        level: Int,
+        colour: String,
+    ): PlayView {
+        val options = JSONObject()
+            .put("opponent", opponent)
+            .put("clock", clock)
+            .put("rated", rated)
+            .put("friend", friend)
+            .put("level", level)
+            .put("colour", colour)
+        return parsePlayView(call(PLAY, "play_start", options.toString()))
+    }
+
+    suspend fun playView(): PlayView = parsePlayView(call(PLAY, "play_view"))
+
+    suspend fun playMove(uci: String): PlayView = parsePlayView(call(PLAY, "play_move", uci))
+
+    /** A button under the game, by its id ("draw", "resign", "abort", "claim"). */
+    suspend fun playAction(id: String): PlayView = parsePlayView(call(PLAY, "play_action", id))
+
+    /** Accepts or declines an offer of [kind] ("draw" or "takeback"). */
+    suspend fun playOffer(kind: String, accept: Boolean): PlayView = parsePlayView(call(PLAY, "play_offer", kind, accept))
+
+    suspend fun playStop(): PlayView = parsePlayView(call(PLAY, "play_stop"))
+
+    suspend fun playNew(): PlayView = parsePlayView(call(PLAY, "play_new"))
 
     /** The progress object for Python, reporting on the main thread. */
     private fun textProgress(onReport: (String) -> Unit): TextProgress =

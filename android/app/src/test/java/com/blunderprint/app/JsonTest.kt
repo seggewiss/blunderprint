@@ -388,4 +388,121 @@ class JsonTest {
         assertEquals(3, parseRound("""{"state": "ok", "message": "", "new_games": 3}""").newGames)
         assertEquals(0, parseRound("""{"state": "ok", "message": ""}""").newGames)
     }
+
+    @Test
+    fun eboardSessionAndFeedAnswers() {
+        val session = parseEboardSession(
+            """{"service": "6e400001-b5a3-f393-e0a9-e50e24dcca9e", "rx": "6e400002-b5a3-f393-e0a9-e50e24dcca9e",
+                "tx": "6e400003-b5a3-f393-e0a9-e50e24dcca9e", "cccd": "00002902-0000-1000-8000-00805f9b34fb",
+                "key": "0a01", "after_key_ms": 300, "start": ["0b00", "0c00", "0d00"], "dump": "4200",
+                "dump_tries": 5, "dump_every_ms": 1500, "battery": "4c00", "battery_every_s": 120,
+                "leds_off": "0e00", "settle_ms": 250}"""
+        )
+        assertEquals("0a01", session.key)
+        assertEquals(300L, session.afterKeyMs)
+        assertEquals(listOf("0b00", "0c00", "0d00"), session.start)
+        assertEquals(5, session.dumpTries)
+        assertEquals(120L, session.batteryEveryS)
+        assertEquals(250L, session.settleMs)
+
+        val feed = parseEboardFeed("""{"dumped": false, "settle": true, "leds": "", "status": "move seen"}""")
+        assertFalse(feed.dumped)
+        assertTrue(feed.settle)
+        assertEquals("", feed.leds)
+        assertEquals("move seen", feed.status)
+    }
+
+    @Test
+    fun eboardStatusSettingsAndDetect() {
+        val status = parseEboardStatus("""{"line": "Pegasus: your move · battery 80%", "connected": true, "known": true}""")
+        assertEquals("Pegasus: your move · battery 80%", status.line)
+        assertTrue(status.connected && status.known)
+
+        val settings = parseEboardSettings(
+            """{"title": "Electronic board", "description": "Play puzzles on a Pegasus.",
+                "status": "Not connected. Last board: Pegasus", "connected": false, "known": true, "address": "AA:BB",
+                "buttons": [{"id": "connect", "label": "Connect board"}, {"id": "forget", "label": "Forget this board"}],
+                "reconnect_line": ""}"""
+        )
+        assertEquals(listOf("connect", "forget"), settings.buttons.map { it.id })
+        assertEquals("Connect board", settings.buttons[0].label)
+        assertEquals("AA:BB", settings.address)
+        assertFalse(settings.connected)
+
+        val detect = parseEboardDetect("""{"move": "e2e4", "leds": "0f01", "status": "your move"}""")
+        assertEquals("e2e4", detect.move)
+        assertEquals("0f01", detect.leds)
+    }
+
+    @Test
+    fun lichessPollWithErrorAndDone() {
+        val poll = parseLichessPoll(
+            """{"title": "Lichess", "text": "Not connected.", "connected": false, "can_play": false, "waiting": false,
+                "buttons": [{"id": "connect", "label": "Connect Lichess"}], "done": true,
+                "error": "You didn't allow the connection on Lichess."}"""
+        )
+        assertTrue(poll.done)
+        assertEquals("You didn't allow the connection on Lichess.", poll.error)
+        assertEquals(listOf("connect"), poll.settings.buttons.map { it.id })
+        assertFalse(poll.settings.waiting)
+    }
+
+    @Test
+    fun playSetupAndPlayingView() {
+        val setup = parsePlaySetup(
+            """{"signed_in": true, "can_play": true, "need": null,
+                "resume": {"text": "A game against mkrause is still going on (White, 3 min).", "button": "Continue it"},
+                "title": "Play on Lichess", "text": "Real games on Lichess, here in the app.",
+                "opponents": [{"id": "seek", "label": "Someone on Lichess"}, {"id": "ai", "label": "Lichess computer"}],
+                "clocks": ["10+5", "15+10", "30+0"], "default_clock": "15+10",
+                "colours": [{"id": "random", "label": "Random"}, {"id": "white", "label": "White"}],
+                "buttons": {"seek": "Find an opponent", "friend": "Send the challenge", "ai": "Start the game"},
+                "chesscom": {"title": "Play on Chess.com", "text": "Hands the Pegasus to the Chess.com app.",
+                             "button": "Play on Chess.com"}}"""
+        )
+        assertNull(setup.need)
+        assertEquals("Continue it", setup.resume!!.button)
+        assertEquals(listOf("seek", "ai"), setup.opponents.map { it.id })
+        assertEquals("15+10", setup.defaultClock)
+        assertEquals("Start the game", setup.buttons.ai)
+
+        val view = parsePlayView(
+            """{"state": "playing", "waiting_text": "", "board": null,
+                "me": {"name": "qaplayer", "clock": "0:45", "low": true},
+                "opp": {"name": "mkrause", "clock": "12:40", "low": false},
+                "status": [["b", "Your move."]], "offer": null,
+                "buttons": [{"id": "draw", "label": "Offer draw", "enabled": true},
+                            {"id": "resign", "label": "Resign", "enabled": true}],
+                "over": null, "notification": {"title": "Lichess game against mkrause", "text": "Your move · 0:45"},
+                "url": "https://lichess.org/abc"}"""
+        )
+        assertEquals("playing", view.state)
+        assertTrue(view.me!!.low)
+        assertFalse(view.opp!!.low)
+        assertEquals(Pair("b", "Your move."), view.status[0])
+        assertEquals(listOf("draw", "resign"), view.buttons.map { it.id })
+        assertNull(view.over)
+        assertEquals("Your move · 0:45", view.notification!!.text)
+        assertNull(view.error)
+    }
+
+    @Test
+    fun playOverKeepsGameIdOrNull() {
+        val over = parsePlayView(
+            """{"state": "over", "waiting_text": "", "board": null, "me": null, "opp": null, "status": [],
+                "offer": null, "buttons": [], "over": {"result": "1-0", "text": "You won by checkmate.", "game_id": 42},
+                "notification": null, "url": ""}"""
+        )
+        assertEquals(42, over.over!!.gameId)
+        val noGame = parsePlayView("""{"state": "over", "over": {"result": "", "text": "Aborted.", "game_id": null}}""")
+        assertNull(noGame.over!!.gameId)
+        assertNull(noGame.notification)
+    }
+
+    @Test
+    fun playErrorAnswerGivesErrorText() {
+        val view = parsePlayView("""{"error": "not_signed_in", "text": "Connect Lichess first."}""")
+        assertEquals("Connect Lichess first.", view.error)
+        assertEquals("", view.state)
+    }
 }
