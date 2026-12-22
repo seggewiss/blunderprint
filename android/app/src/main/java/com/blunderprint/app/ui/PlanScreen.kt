@@ -92,6 +92,9 @@ fun PlanScreen(
                 Text(plan.sub, fontSize = 14.sp, color = Text2Color)
                 plan.focus?.let { focus -> FocusCard(focus = focus, onFocus = onFocus) }
                 plan.days.forEach { day -> DayCard(day = day, onTick = onTick) }
+                if (plan.booksLine.isNotEmpty()) {
+                    Text(plan.booksLine, fontSize = 14.sp, color = TextColor)
+                }
                 Text(plan.footer, fontSize = 13.sp, color = Text2Color)
             }
         }

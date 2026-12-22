@@ -32,6 +32,10 @@ object Core {
     private const val GAMES = "blunderprint.mobile_games"
     private const val PLAN = "blunderprint.mobile_plan"
     private const val ANALYSIS = "blunderprint.mobile_analysis"
+    private const val BOOKS = "blunderprint.mobile_books"
+
+    /** The diagram model the scan reads: built into the app's assets by tools/build_android.py. */
+    private const val MODEL_ASSET = "diagrams.npz"
 
     private val dispatcher = Executors.newSingleThreadExecutor { Thread(it, "python") }.asCoroutineDispatcher()
     // A game's analysis takes half a minute; it runs here so the screens' calls on "python" never wait for it.
@@ -60,10 +64,31 @@ object Core {
         // The app's Stockfish: packed as libstockfish.so, so Android unpacks it where it may be started.
         val engine = File(app.applicationInfo.nativeLibraryDir, "libstockfish.so").absolutePath
         scope.launch {
+            installModel(app)
             val state = parseState(call(MOBILE, "start", app.filesDir.absolutePath, KeystoreSecrets(app), engine))
             if (state.connected) {
                 SyncWorker.schedule(app)
                 AnalysisWorker.scheduleIfEnabled(app)
+            }
+        }
+    }
+
+    /**
+     * Copies the diagram model from the assets to the files folder, where the Python core reads it, when it's missing
+     * or its size differs. Without the asset there is nothing to copy.
+     */
+    private fun installModel(app: Context) {
+        runCatching {
+            val target = File(app.filesDir, MODEL_ASSET)
+            // Android stores some assets compressed, and then their length can't be read: the copy is then made each time.
+            val size = runCatching { app.assets.openFd(MODEL_ASSET).use { it.length } }.getOrNull()
+            if (size != null && target.isFile && target.length() == size) return
+            val part = File(app.filesDir, "$MODEL_ASSET.part")
+            app.assets.open(MODEL_ASSET).use { input -> part.outputStream().use { input.copyTo(it) } }
+            if (target.isFile && target.length() == part.length()) {
+                part.delete()
+            } else {
+                part.renameTo(target)
             }
         }
     }
@@ -246,6 +271,70 @@ object Core {
         callOn(analysisDispatcher, GAMES, "game_analyse", textProgress(onReport))
         return parseGameView(call(GAMES, "game_analysed"))
     }
+
+    // ---- Books (blunderprint.mobile_books): the books, a scanned page, and its exercises
+
+    suspend fun booksScreen(): BooksView = parseBooks(call(BOOKS, "books_screen"))
+
+    suspend fun bookOpen(uid: String): BookView = parseBook(call(BOOKS, "book_open", uid))
+
+    suspend fun bookRename(uid: String, name: String): BookView = parseBook(call(BOOKS, "book_rename", uid, name))
+
+    suspend fun bookDelete(uid: String): BooksView = parseBooks(call(BOOKS, "book_delete", uid))
+
+    /** Reads the photo at [path] on the analysis thread; true when the core read it. */
+    suspend fun scanRead(path: String): Boolean = parseScanRead(callOn(analysisDispatcher, BOOKS, "scan_read", path))
+
+    suspend fun scanView(): ScanView = parseScanView(call(BOOKS, "scan_view"))
+
+    /** Sets one field of the read page: "book_uid", "new_book", "page", "task" or "task_text". [value] is text, a number or null. */
+    suspend fun scanSet(field: String, value: Any?): ScanView = parseScanView(call(BOOKS, "scan_set", field, value))
+
+    suspend fun scanDiagram(n: Int): FixView = parseFix(call(BOOKS, "scan_diagram", n))
+
+    suspend fun scanSquare(square: String): FixView = parseFix(call(BOOKS, "scan_square", square))
+
+    /** [id] is a palette's piece ("P" to "k", or "." for an empty square). */
+    suspend fun scanPiece(id: String): FixView = parseFix(call(BOOKS, "scan_piece", id))
+
+    /** [colour] is "white" or "black". */
+    suspend fun scanTurn(n: Int, colour: String): FixView = parseFix(call(BOOKS, "scan_turn", n, colour))
+
+    /** The turn set from the grid of diagrams: the answer is the scan view. */
+    suspend fun scanTurnFromGrid(n: Int, colour: String): ScanView =
+        parseScanView(call(BOOKS, "scan_turn", n, colour, true))
+
+    suspend fun scanLeave(n: Int): FixView = parseFix(call(BOOKS, "scan_leave", n))
+
+    suspend fun scanNext(): FixView = parseFix(call(BOOKS, "scan_next"))
+
+    /** Saves the read page; [replace] true scans it again over the page already in its book. */
+    suspend fun scanSave(replace: Boolean): SaveResult = parseSave(call(BOOKS, "scan_save", replace))
+
+    /** Drops the read page. */
+    suspend fun scanCancel() {
+        call(BOOKS, "scan_cancel")
+    }
+
+    /** [number] 0 is the first open exercise of the page. */
+    suspend fun exerciseStart(pageUid: String, number: Int = 0): ExerciseView =
+        parseExercise(call(BOOKS, "exercise_start", pageUid, number))
+
+    suspend fun exerciseView(): ExerciseView = parseExercise(call(BOOKS, "exercise_view"))
+
+    suspend fun exerciseMove(uci: String): ExerciseView = parseExercise(call(BOOKS, "exercise_move", uci))
+
+    suspend fun exerciseSkip(): ExerciseView = parseExercise(call(BOOKS, "exercise_skip"))
+
+    /** The mark of an exercise from another task: [right] true is Right. */
+    suspend fun exerciseMark(right: Boolean): ExerciseView = parseExercise(call(BOOKS, "exercise_mark", right))
+
+    /** Shows the answer of an exercise from another task, with no move. */
+    suspend fun exerciseShow(): ExerciseView = parseExercise(call(BOOKS, "exercise_show"))
+
+    suspend fun exerciseStep(delta: Int): ExerciseView = parseExercise(call(BOOKS, "exercise_step", delta))
+
+    suspend fun exerciseNext(): ExerciseView = parseExercise(call(BOOKS, "exercise_next"))
 
     // ---- Plan (blunderprint.mobile_plan)
 

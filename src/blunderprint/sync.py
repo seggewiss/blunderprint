@@ -74,6 +74,9 @@ TABLES = (
     Table("puzzle_attempts", ("uid",), uid="random"),
     Table("training_log", ("uid",), uid="random", refs=(("plan_task", "plan_tasks"),)),
     Table("endgame_attempts", ("uid",), uid="random"),
+    Table("books", ("uid",), uid="random"),
+    Table("book_pages", ("uid",), uid="random"),        # book_uid: the book's uid, as text
+    Table("book_exercises", ("uid",), uid="random"),    # page_uid: the page's uid, as text
 )
 BY_NAME = {t.name: t for t in TABLES}
 

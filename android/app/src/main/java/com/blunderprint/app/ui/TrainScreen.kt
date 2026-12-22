@@ -36,6 +36,7 @@ fun TrainScreen(
     onDrill: () -> Unit,
     onPuzzles: () -> Unit,
     onEndgames: () -> Unit,
+    onBooks: () -> Unit,
     onToday: () -> Unit,
     onGames: () -> Unit,
     onPlan: () -> Unit,
@@ -57,6 +58,11 @@ fun TrainScreen(
                 PlaceRow(title = "Drill", line = menu.drillLine, onClick = onDrill)
                 PlaceRow(title = "Puzzles", line = menu.puzzlesLine, onClick = onPuzzles)
                 PlaceRow(title = "Endgames", line = menu.endgamesLine, onClick = onEndgames)
+                PlaceRow(
+                    title = "Books",
+                    line = "Photograph pages of your exercise books; solve them here.",
+                    onClick = onBooks,
+                )
                 if (menu.waitingLine.isNotEmpty()) {
                     Text(menu.waitingLine, fontSize = 13.sp, color = Text2Color)
                 }

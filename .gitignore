@@ -19,6 +19,11 @@ htmlcov/
 engines/*
 !engines/README.md
 
+# The diagram model is trained on this PC (models/) and copied into the phone app's assets at build time, never
+# committed
+models/
+android/app/src/main/assets/diagrams.npz
+
 # Local data and editor files
 *.db
 *.db-wal

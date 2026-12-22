@@ -6,7 +6,7 @@ from __future__ import annotations
 import datetime as dt
 import sqlite3
 
-from . import coach, db, phone, plan, puzzles, scope, stats
+from . import books, coach, db, phone, plan, puzzles, scope, stats
 
 FOOTER = "Change your week on your PC: Plan › Week."
 THEME_BUTTON = "10 puzzles on this theme"
@@ -85,6 +85,7 @@ def _screen(con: sqlite3.Connection, toast: str = "") -> dict:
         "sub": f"Your week · {stats.planned_week(con)} min",
         "focus": _focus(con),
         "days": days,
+        "books_line": books.next_line(con),
         "footer": FOOTER,
         "toast": toast,
     }

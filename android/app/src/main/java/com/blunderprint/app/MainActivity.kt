@@ -4,8 +4,10 @@ import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.Box
@@ -22,23 +24,30 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.blunderprint.app.SyncScreen as SyncState
 import com.blunderprint.app.ui.BackgroundColor
 import com.blunderprint.app.ui.BlunderprintTheme
+import com.blunderprint.app.ui.BookScreen
+import com.blunderprint.app.ui.BooksScreen
 import com.blunderprint.app.ui.ConfirmDialog
 import com.blunderprint.app.ui.DownloadScreen
 import com.blunderprint.app.ui.DrillScreen
 import com.blunderprint.app.ui.EndgamesScreen
+import com.blunderprint.app.ui.ExerciseScreen
+import com.blunderprint.app.ui.FixScreen
 import com.blunderprint.app.ui.GameScreen
 import com.blunderprint.app.ui.GamesScreen
 import com.blunderprint.app.ui.JoinScreen
 import com.blunderprint.app.ui.JoinVariant
+import com.blunderprint.app.ui.PhotoSheet
 import com.blunderprint.app.ui.PlanScreen
 import com.blunderprint.app.ui.ProgressColor
 import com.blunderprint.app.ui.PuzzlesScreen
+import com.blunderprint.app.ui.ScanScreen
 import com.blunderprint.app.ui.SessionDoneScreen
 import com.blunderprint.app.ui.SyncScreen
 import com.blunderprint.app.ui.TodayScreen
@@ -49,11 +58,14 @@ import com.blunderprint.app.ui.sharePgn
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
 /** The screens of the phone app. */
-private enum class Screen { JOIN, TYPE, DOWNLOADING, TODAY, SYNC, TRAIN, DRILL, PUZZLES, ENDGAMES, DONE, GAMES, GAME, PLAN }
+private enum class Screen { JOIN, TYPE, DOWNLOADING, TODAY, SYNC, TRAIN, DRILL, PUZZLES, ENDGAMES, DONE, GAMES, GAME, PLAN, BOOKS, BOOK, SCAN, FIX, EXERCISE }
 
 /** The message shown when the code scanner can't start. */
 private const val SCANNER_FAILED = "The code scanner didn't start. Type the address and code instead."
@@ -116,6 +128,17 @@ class MainActivity : ComponentActivity() {
         var gameSaved by remember { mutableStateOf("") }                  // the core's "Saved" after a note
         var plan by remember { mutableStateOf<PlanView?>(null) }
         var analysis by remember { mutableStateOf<AnalysisSettings?>(null) }
+
+        // Books: the books, an open book, the read page (null while its photo reads), its last save, a diagram to
+        // check, and an exercise. [photoPage] is the page number that a scan after an exercise's done card sets.
+        var books by remember { mutableStateOf<BooksView?>(null) }
+        var book by remember { mutableStateOf<BookView?>(null) }
+        var scanView by remember { mutableStateOf<ScanView?>(null) }
+        var saveResult by remember { mutableStateOf<SaveResult?>(null) }
+        var fix by remember { mutableStateOf<FixView?>(null) }
+        var exercise by remember { mutableStateOf<ExerciseView?>(null) }
+        var photoSheet by remember { mutableStateOf(false) }
+        var photoPage by remember { mutableStateOf<Int?>(null) }
 
         // One sync round. If the backend dropped this phone, show the removed join screen and return false.
         suspend fun syncRound(): Boolean {
@@ -465,6 +488,141 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        // The page photo is kept in cacheDir/scans until the page is saved, or the scan is left.
+        val scansDir = File(this@MainActivity.cacheDir, "scans")
+        val photoFile = File(scansDir, "page.jpg")
+
+        // Deletes the page photos.
+        fun deletePhotos() {
+            scansDir.listFiles()?.forEach { it.delete() }
+        }
+
+        // Drops the read page and its photo.
+        fun endScan() {
+            scanView = null
+            saveResult = null
+            fix = null
+            deletePhotos()
+        }
+
+        // Reads the photo on the analysis thread, then shows the page. After an exercise's "Scan page n" its number is set.
+        suspend fun readPage() {
+            exercise = null
+            fix = null
+            saveResult = null
+            scanView = null
+            screen = Screen.SCAN
+            Core.scanRead(photoFile.absolutePath)
+            val page = photoPage
+            photoPage = null
+            scanView = if (page == null) Core.scanView() else Core.scanSet("page", page)
+        }
+
+        // The photo from the camera app (it writes into the scans folder) or the gallery (copied there).
+        val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
+            if (taken) scope.launch { readPage() }
+        }
+        val choosePhoto = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+            if (uri != null) {
+                scope.launch {
+                    val copied = withContext(Dispatchers.IO) {
+                        runCatching {
+                            scansDir.mkdirs()
+                            val input = this@MainActivity.contentResolver.openInputStream(uri)
+                            input?.use { stream -> photoFile.outputStream().use { output -> stream.copyTo(output) } }
+                        }.isSuccess && photoFile.isFile
+                    }
+                    if (copied) readPage()
+                }
+            }
+        }
+
+        // Opens a book's pages.
+        suspend fun openBook(uid: String) {
+            book = Core.bookOpen(uid)
+            screen = Screen.BOOK
+        }
+
+        // Opens the diagram n of the read page, to check it.
+        suspend fun openFix(n: Int) {
+            fix = Core.scanDiagram(n)
+            screen = Screen.FIX
+        }
+
+        // The primary button "check" (and "Check by hand"): the first diagram to look at, or the first one.
+        suspend fun checkDiagrams() {
+            val view = scanView ?: return
+            val n = view.diagrams.firstOrNull { it.status == "check" || it.status == "impossible" }?.n
+                ?: view.diagrams.firstOrNull()?.n
+                ?: return
+            openFix(n)
+        }
+
+        // Saves the read page: at once when it's new, or with [replace] over the page already in its book.
+        suspend fun savePage(replace: Boolean) {
+            val result = Core.scanSave(replace)
+            saveResult = result
+            if (result.saved) {
+                deletePhotos()
+                answered()
+            }
+        }
+
+        // Leaves the scan: the read page is dropped, and the Books show.
+        suspend fun leaveScan() {
+            Core.scanCancel()
+            endScan()
+            screen = Screen.BOOKS
+        }
+
+        // Back from a diagram's check to the read page, as it is now.
+        suspend fun backFromFix() {
+            fix = null
+            scanView = Core.scanView()
+            screen = Screen.SCAN
+        }
+
+        // The check's next step: the next square or diagram, or back to the page when the page is checked.
+        suspend fun nextFix() {
+            val next = Core.scanNext()
+            if (next.next?.id == "done") {
+                backFromFix()
+            } else {
+                fix = next
+            }
+        }
+
+        // Opens the page's first open exercise.
+        suspend fun openExercise(pageUid: String) {
+            endScan()
+            exercise = Core.exerciseStart(pageUid, 0)
+            screen = Screen.EXERCISE
+        }
+
+        // Leaves an exercise: back to its book.
+        suspend fun leaveExercise() {
+            val bookUid = exercise?.bookUid.orEmpty()
+            exercise = null
+            if (bookUid.isEmpty()) {
+                screen = Screen.BOOKS
+            } else {
+                openBook(bookUid)
+            }
+        }
+
+        // Android back on the Books screens: Books to Train, a book to Books, and the scan, the check and an exercise
+        // to the screen they came from.
+        suspend fun booksBack() {
+            when (screen) {
+                Screen.BOOKS -> screen = Screen.TRAIN
+                Screen.BOOK -> screen = Screen.BOOKS
+                Screen.SCAN -> leaveScan()
+                Screen.FIX -> backFromFix()
+                Screen.EXERCISE -> leaveExercise()
+                else -> Unit
+            }
+        }
+
         LaunchedEffect(Unit) {
             val state = Core.state()
             if (state.connected) {
@@ -494,6 +652,7 @@ class MainActivity : ComponentActivity() {
                 }
                 Screen.GAMES -> reloadGames()
                 Screen.PLAN -> plan = Core.planScreen()
+                Screen.BOOKS -> books = Core.booksScreen()
                 else -> Unit
             }
         }
@@ -586,6 +745,7 @@ class MainActivity : ComponentActivity() {
                     onDrill = { scope.launch { openDrill() } },
                     onPuzzles = { openPuzzleSetup() },
                     onEndgames = { openEndgames() },
+                    onBooks = { screen = Screen.BOOKS },
                     onToday = { screen = Screen.TODAY },
                     onGames = { screen = Screen.GAMES },
                     onPlan = { screen = Screen.PLAN },
@@ -717,6 +877,113 @@ class MainActivity : ComponentActivity() {
                     onTrain = { screen = Screen.TRAIN },
                     onGames = { screen = Screen.GAMES },
                 )
+                Screen.BOOKS -> BooksScreen(
+                    view = books,
+                    onBack = { screen = Screen.TRAIN },
+                    onScan = {
+                        photoPage = null
+                        photoSheet = true
+                    },
+                    onRedo = { scope.launch { openDrill("book") } },
+                    onOpen = { uid -> scope.launch { openBook(uid) } },
+                )
+                Screen.BOOK -> BookScreen(
+                    view = book,
+                    onBack = { screen = Screen.BOOKS },
+                    onOpenPage = { uid -> scope.launch { openExercise(uid) } },
+                    onRename = { name ->
+                        scope.launch {
+                            book = Core.bookRename(book?.uid.orEmpty(), name)
+                            answered()
+                        }
+                    },
+                    onDelete = {
+                        scope.launch {
+                            books = Core.bookDelete(book?.uid.orEmpty())
+                            book = null
+                            answered()
+                            screen = Screen.BOOKS
+                        }
+                    },
+                )
+                Screen.SCAN -> ScanScreen(
+                    view = scanView,
+                    save = saveResult,
+                    onBack = { scope.launch { leaveScan() } },
+                    onError = { id ->
+                        when (id) {
+                            "check" -> scope.launch { checkDiagrams() }
+                            "cancel" -> scope.launch { leaveScan() }
+                            else -> { photoSheet = true }
+                        }
+                    },
+                    onRetake = { photoSheet = true },
+                    onDiagram = { n -> scope.launch { openFix(n) } },
+                    onBook = { uid -> scope.launch { scanView = Core.scanSet("book_uid", uid) } },
+                    onNewBook = { name -> scope.launch { scanView = Core.scanSet("new_book", name) } },
+                    onPage = { page -> scope.launch { scanView = Core.scanSet("page", page) } },
+                    onTask = { id -> scope.launch { scanView = Core.scanSet("task", id) } },
+                    onTaskText = { text -> scope.launch { scanView = Core.scanSet("task_text", text) } },
+                    onPrimary = { id ->
+                        scope.launch {
+                            if (id == "check") checkDiagrams() else savePage(false)
+                        }
+                    },
+                    onReplace = { scope.launch { savePage(true) } },
+                    onKeep = { saveResult = null },
+                    onSolve = { scope.launch { openExercise(saveResult?.pageUid.orEmpty()) } },
+                    onLater = {
+                        endScan()
+                        screen = Screen.BOOKS
+                    },
+                )
+                Screen.FIX -> FixScreen(
+                    view = fix,
+                    onBack = { scope.launch { backFromFix() } },
+                    onSquare = { square -> scope.launch { fix = Core.scanSquare(square) } },
+                    onPiece = { id -> scope.launch { fix = Core.scanPiece(id) } },
+                    onTurn = { colour -> scope.launch { fix = Core.scanTurn(fix?.n ?: 0, colour) } },
+                    onLeave = { scope.launch { fix = Core.scanLeave(fix?.n ?: 0) } },
+                    onNext = { scope.launch { nextFix() } },
+                )
+                Screen.EXERCISE -> ExerciseScreen(
+                    view = exercise,
+                    onBack = { scope.launch { leaveExercise() } },
+                    onMove = { uci ->
+                        scope.launch {
+                            exercise = Core.exerciseMove(uci)
+                            answered()
+                        }
+                    },
+                    onStep = { delta -> scope.launch { exercise = Core.exerciseStep(delta) } },
+                    onMark = { right ->
+                        scope.launch {
+                            exercise = Core.exerciseMark(right)
+                            answered()
+                        }
+                    },
+                    onSkip = {
+                        scope.launch {
+                            exercise = Core.exerciseSkip()
+                            answered()
+                        }
+                    },
+                    onShow = { scope.launch { exercise = Core.exerciseShow() } },
+                    onNext = {
+                        scope.launch {
+                            exercise = Core.exerciseNext()
+                            answered()
+                        }
+                    },
+                    onScan = { page ->
+                        photoPage = page
+                        photoSheet = true
+                    },
+                    onBooks = {
+                        exercise = null
+                        screen = Screen.BOOKS
+                    },
+                )
                 Screen.DONE -> sessionDone?.let { finished ->
                     SessionDoneScreen(
                         done = finished,
@@ -747,6 +1014,28 @@ class MainActivity : ComponentActivity() {
                     screen == Screen.ENDGAMES || screen == Screen.DONE,
             ) {
                 trainBack()
+            }
+
+            BackHandler(
+                enabled = screen == Screen.BOOKS || screen == Screen.BOOK || screen == Screen.SCAN ||
+                    screen == Screen.FIX || screen == Screen.EXERCISE,
+            ) {
+                scope.launch { booksBack() }
+            }
+
+            if (photoSheet) {
+                PhotoSheet(
+                    onTake = {
+                        photoSheet = false
+                        scansDir.mkdirs()
+                        takePhoto.launch(FileProvider.getUriForFile(this@MainActivity, "$packageName.scans", photoFile))
+                    },
+                    onChoose = {
+                        photoSheet = false
+                        choosePhoto.launch("image/*")
+                    },
+                    onDismiss = { photoSheet = false },
+                )
             }
 
             removing?.let { device ->
