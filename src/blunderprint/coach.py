@@ -21,6 +21,7 @@ import threading
 import time
 from collections import Counter, defaultdict
 from collections.abc import Callable
+from typing import Any
 
 from . import db, human, plan, scope, stats
 
@@ -748,7 +749,8 @@ def cost_of(usage) -> float:
 def _stream(system: list[dict], messages: list[dict], effort: str, on_thinking: Callable[[str], None],
             on_text: Callable[[str], None], should_stop: Callable[[], bool], output_format=None):
     client = make_client()
-    kwargs = dict(
+    # Typed as Any: a dict() of mixed values is inferred as one union type, which no single keyword of stream() takes.
+    kwargs: dict[str, Any] = dict(
         model=MODEL,
         max_tokens=MAX_TOKENS,
         system=system,
