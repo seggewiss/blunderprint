@@ -291,6 +291,7 @@ def test_a_left_out_diagram_offers_no_square_and_the_read_counts_it(monkeypatch:
     j(mobile_books.scan_diagram(2))
     fix = j(mobile_books.scan_leave(2))
     assert fix["next"] == {"id": "done", "label": "Done"}
+    assert fix["sub"] == "Left out"
     view = j(mobile_books.scan_view())
     assert view["text"] == "1 read. 1 left out."
     assert view["primary"] == {"id": "save", "label": "Save page"}  # left out: nothing to check
@@ -493,6 +494,19 @@ def test_show_the_answer_then_right_keeps_it_out_of_the_drill(con: sqlite3.Conne
     view = j(mobile_books.exercise_mark(True))
     assert view["result"] == {"kind": "right", "title": "Right", "spans": [], "book": "", "grade": None}
     assert puzzles.get(con, books.BOOK_PREFIX + _uid(con, page, 1)) is None
+
+
+def test_an_answer_booklet_page_done_says_the_wrong_ones_stay_on_the_page(con: sqlite3.Connection) -> None:
+    _book, page = _book_with_page(con, task=books.OTHER)
+    j(mobile_books.exercise_start(page))
+    j(mobile_books.exercise_show())
+    j(mobile_books.exercise_mark(False))
+    j(mobile_books.exercise_next())
+    j(mobile_books.exercise_show())
+    j(mobile_books.exercise_mark(True))
+    done = j(mobile_books.exercise_next())["done"]
+    assert done["title"] == "Page 14 done: 1 of 2 solved"
+    assert done["text"] == "The one marked wrong stays on the page, to redo. Next in this book: page 15."
 
 
 def test_skip_sets_the_exercise_aside_and_the_next_one_shows(con: sqlite3.Connection) -> None:

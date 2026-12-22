@@ -55,6 +55,8 @@ COMES_BACK = "Comes back in your drill tomorrow."
 SOUND_GRADE = "Counts as Hard: back {when}."  # when: the Drill's schedule for a Hard answer (training.days_text)
 MISSED_BACK = "The {n} you missed come back in your drill."
 MISSED_ONE = "The one you missed comes back in your drill."
+MISSED_STAY = "The {n} marked wrong stay on the page, to redo."
+MISSED_STAY_ONE = "The one marked wrong stays on the page, to redo."
 NEXT_IN_BOOK = "Next in this book: page {n}."
 DELETE_TEXT = "Its pages and exercises are deleted on all your devices. Cards already in your drill stay."
 
@@ -443,7 +445,7 @@ def _fix(s: _Scan) -> dict:
     return {
         "n": n,
         "title": f"Diagram {n} of {len(s.diagrams)}",
-        "sub": f"{_plural(len(marked), 'square')} to check" if marked else "Looks right",
+        "sub": "Left out" if d.out else f"{_plural(len(marked), 'square')} to check" if marked else "Looks right",
         # board_svg fills by python-chess square (0 = a1); the reader's index counts from a8, so map it
         "board": _board(_position(d), fill={diagrams.square_at(sq): board_svg.SELECTED_FILL} if sq is not None else None),
         "square": _name(sq) if sq is not None else "",
@@ -771,7 +773,12 @@ def _done(x: _Ex, error: str = "") -> dict:
     next_page = books.next_number(con, x.book_uid)
     positions = x.task == books.POSITIONS
     title = f"Page {x.page} done" if positions else f"Page {x.page} done: {t.solved} of {t.total} solved"
-    missed = "" if positions or not t.missed else MISSED_ONE if t.missed == 1 else MISSED_BACK.format(n=t.missed)
+    if positions or not t.missed:
+        missed = ""
+    elif x.task == books.OTHER:  # marked wrong from the answer booklet: no solution, so no drill card
+        missed = MISSED_STAY_ONE if t.missed == 1 else MISSED_STAY.format(n=t.missed)
+    else:
+        missed = MISSED_ONE if t.missed == 1 else MISSED_BACK.format(n=t.missed)
     text = " ".join(s for s in (missed, NEXT_IN_BOOK.format(n=next_page)) if s)
     out = {
         "title": "", "sub": "", "board": _board(x.board, x.orientation), "prompt": "", "hint": "", "answered": True,

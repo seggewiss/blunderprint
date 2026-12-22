@@ -1,0 +1,1 @@
+DEBUG-FAULT photo.jpg 1000
