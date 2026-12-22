@@ -135,6 +135,8 @@ class MainActivity : ComponentActivity() {
         var gameSheet by remember { mutableStateOf<GameActions?>(null) }  // the actions sheet of a long-pressed game
         var game by remember { mutableStateOf<GameView?>(null) }
         var gameProgress by remember { mutableStateOf<String?>(null) }    // the analysis's words while it runs
+        var gameError by remember { mutableStateOf<String?>(null) }       // why Analyse now failed
+        var fromPlan by remember { mutableStateOf(false) }                // the drill or puzzles came from the Plan
         var gameCategories by remember { mutableStateOf<GameCategories?>(null) }
         var gameSaved by remember { mutableStateOf("") }                  // the core's "Saved" after a note
         var plan by remember { mutableStateOf<PlanView?>(null) }
@@ -292,6 +294,7 @@ class MainActivity : ComponentActivity() {
         suspend fun openDrill(category: String = "") {
             trainNotice = null
             drillTrain = false
+            fromPlan = false
             drill = Core.drillStart(false, category)
             screen = Screen.DRILL
         }
@@ -323,6 +326,10 @@ class MainActivity : ComponentActivity() {
                 sessionDone = SessionDone(heading = "Session ended", summary = "", logged = message)
                 moreLabel = ""
                 screen = Screen.DONE
+            } else if (fromPlan) {
+                fromPlan = false
+                plan = Core.planScreen()
+                screen = Screen.PLAN
             } else {
                 trainNotice = message
                 screen = Screen.TRAIN
@@ -411,6 +418,7 @@ class MainActivity : ComponentActivity() {
         suspend fun openGame(id: Int) {
             gameSaved = ""
             gameProgress = null
+            gameError = null
             game = Core.gameOpen(id)
             screen = Screen.GAME
         }
@@ -442,10 +450,14 @@ class MainActivity : ComponentActivity() {
         }
 
         // Analyses the open game on the phone now. Its progress words show under the detail until it's done.
+        // When the engine fails, its words stay there instead (until the game is opened again).
         suspend fun analyseGame() {
             gameProgress = "Analysing…"
+            gameError = null
             try {
-                game = Core.gameAnalyse { text -> gameProgress = text }
+                val (view, error) = Core.gameAnalyse { text -> gameProgress = text }
+                game = view
+                gameError = error.ifEmpty { null }
             } finally {
                 gameProgress = null
             }
@@ -469,10 +481,15 @@ class MainActivity : ComponentActivity() {
         }
 
         // A focus button of the Plan: "drill" starts the Drill on that mistake kind, "puzzles" the puzzles on the theme.
+        // Back from either returns to the Plan.
         suspend fun planFocus(action: PlanAction) {
             when (action.kind) {
-                "drill" -> openDrill(action.arg)
+                "drill" -> {
+                    openDrill(action.arg)
+                    fromPlan = true
+                }
                 "puzzles" -> {
+                    fromPlan = true
                     screen = Screen.PUZZLES
                     loadPuzzles(action.arg, "", false)
                 }
@@ -587,13 +604,19 @@ class MainActivity : ComponentActivity() {
             handoff = null
         }
 
+        // Back from the puzzles' setup: to the Plan when its focus button opened them, else to Train.
+        fun puzzlesBack() {
+            screen = if (fromPlan) Screen.PLAN else Screen.TRAIN
+            fromPlan = false
+        }
+
         // Android back: the same as the top bar's button of the screen.
         fun trainBack() {
             when (screen) {
                 Screen.TRAIN -> screen = Screen.TODAY
                 Screen.PLAY -> screen = Screen.TRAIN
                 Screen.DRILL -> scope.launch { leaveDrill() }
-                Screen.PUZZLES -> if (puzzle == null) screen = Screen.TRAIN else scope.launch { endPuzzles() }
+                Screen.PUZZLES -> if (puzzle == null) puzzlesBack() else scope.launch { endPuzzles() }
                 Screen.ENDGAMES -> if (endgame == null) screen = Screen.TRAIN else scope.launch { leaveEndgame() }
                 Screen.DONE -> backToToday()
                 else -> Unit
@@ -821,7 +844,7 @@ class MainActivity : ComponentActivity() {
                     setup = puzzleSetup,
                     loading = puzzleLoading,
                     view = puzzle,
-                    onBack = { screen = Screen.TRAIN },
+                    onBack = { puzzlesBack() },
                     onStart = { theme, difficulty -> scope.launch { loadPuzzles(theme, difficulty, false) } },
                     onEnd = { scope.launch { endPuzzles() } },
                     onMove = { uci -> scope.launch { applyPuzzle(Core.puzzlesMove(uci)); answered() } },
@@ -892,6 +915,7 @@ class MainActivity : ComponentActivity() {
                 Screen.GAME -> GameScreen(
                     view = game,
                     progress = gameProgress,
+                    error = gameError,
                     categories = gameCategories,
                     saved = gameSaved,
                     onBack = {

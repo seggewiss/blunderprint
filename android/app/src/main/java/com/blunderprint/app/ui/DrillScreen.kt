@@ -90,7 +90,7 @@ fun DrillScreen(
                     SessionTop(
                         text = view.top,
                         close = view.session,
-                        label = if (view.session) "Leave the session" else "Back to Train",
+                        label = if (view.session) "Leave the session" else "Back",
                         onClose = onLeave,
                     )
                 }

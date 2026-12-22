@@ -48,6 +48,7 @@ def game(con: sqlite3.Connection) -> int:
 def _analysed(con: sqlite3.Connection, gid: int) -> None:
     """The game with its analysis: every move a row, and Black's 2...Nf6 (index 3) a mistake that Bf5 was better than."""
     game_obj = chess.pgn.read_game(io.StringIO(PGN))
+    assert game_obj is not None
     board = game_obj.board()
     for ply, move in enumerate(game_obj.mainline_moves()):
         judged = ply == 3
@@ -187,7 +188,9 @@ def test_hide_the_engine(con: sqlite3.Connection, game: int) -> None:
     assert view["hide_engine"] is True and view["graph"] is None and view["detail"] == []
     assert view["hidden_text"] == "Engine hidden. Write your own notes first." and view["mistakes"] == []
     assert view["moves"][1]["black"]["mark"] == ""
-    assert _view(mobile_games.game_hide_engine(False))["graph"] is not None
+    assert "accuracy" not in view["sub"] and "blunders" not in view["sub"]
+    shown = _view(mobile_games.game_hide_engine(False))
+    assert shown["graph"] is not None and "blunders" in shown["sub"]
 
 
 def test_notes_are_saved(game: int) -> None:
@@ -212,7 +215,7 @@ def test_the_actions_on_a_game(game: int) -> None:
     again = _view(mobile_games.game_actions(game))["actions"]
     assert "count_again" in [a["id"] for a in again] and "leave_out" not in [a["id"] for a in again]
     assert _view(mobile_games.game_action(game, "count_again"))["toast"] == "The game counts again."
-    _view(mobile_games.game_action(game, "white"))
+    assert _view(mobile_games.game_action(game, "white"))["toast"] == "You played White in this game."
     assert db.db().execute("SELECT user_color FROM games WHERE id=?", (game,)).fetchone()[0] == "white"
     assert "Nf3" in _view(mobile_games.game_action(game, "share"))["pgn"]
     assert _view(mobile_games.game_action(game, "website"))["url"] == ""
@@ -231,6 +234,7 @@ def test_analyse_now_runs_the_engine(con: sqlite3.Connection, game: int, monkeyp
 
     def fake(engine, pgn, user_color, time_control, limit, progress=None, cancelled=None):
         calls.append(pgn)
+        assert progress is not None
         progress(5, 9)  # the fifth position: after four moves of eight
         return analysis.GameAnalysis()
     monkeypatch.setattr(mobile_analysis, "_analysis_engine", lambda: None)
@@ -241,6 +245,24 @@ def test_analyse_now_runs_the_engine(con: sqlite3.Connection, game: int, monkeyp
     assert len(calls) == 1 and rec.texts == ["Analysing… move 4 of 8"]
     view = _view(mobile_games.game_analysed())
     assert view["analysed"] is True and view["analysing"] is False
+
+
+def test_analyse_now_says_when_the_engine_dies(con: sqlite3.Connection, game: int,
+                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stockfish crashing (EngineTerminatedError) gives words, not silence; the game stays not analysed."""
+    import chess.engine
+
+    from blunderprint import mobile_analysis
+
+    def crash(*args, **kwargs):
+        raise chess.engine.EngineTerminatedError("engine process died unexpectedly (exit code: -11)")
+    monkeypatch.setattr(mobile_analysis, "_analysis_engine", lambda: None)
+    monkeypatch.setattr(analysis, "analyse_game", crash)
+    mobile_games.game_open(game)
+    out = _view(mobile_games.game_analyse(Recorder()))
+    assert out == {"ok": False, "error": "engine", "text": mobile_analysis.ENGINE_FAILED}
+    assert _view(mobile_games.game_analysed())["analysed"] is False
+    assert _view(mobile_analysis.analysis_game(game)) == {"ok": False, "stopped": False, "engine_failed": True}
 
 
 def test_a_game_that_is_not_open_is_an_error(con: sqlite3.Connection) -> None:

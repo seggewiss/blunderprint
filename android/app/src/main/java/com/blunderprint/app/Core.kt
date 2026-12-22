@@ -244,10 +244,18 @@ object Core {
     suspend fun gamePgn(): Pgn = parsePgn(call(GAMES, "game_pgn"))
 
     /** Analyses the open game now, on the phone; [onReport] gets the progress text. */
-    /** Analyses the open game now: the half minute of work on the analysis thread, then the save on the main one. */
-    suspend fun gameAnalyse(onReport: (String) -> Unit): GameView {
-        callOn(analysisDispatcher, GAMES, "game_analyse", textProgress(onReport))
-        return parseGameView(call(GAMES, "game_analysed"))
+    /**
+     * Analyses the open game now: the half minute of work on the analysis thread, then the save on the main one.
+     * Returns the game's view and the words of what went wrong ("" when it went well).
+     */
+    suspend fun gameAnalyse(onReport: (String) -> Unit): Pair<GameView, String> {
+        val run = JSONObject(callOn(analysisDispatcher, GAMES, "game_analyse", textProgress(onReport)))
+        val error = when {
+            run.has("error") -> "Couldn't analyse the game. " + run.optString("text")
+            !run.optBoolean("ok") -> "Couldn't analyse the game."
+            else -> ""
+        }
+        return parseGameView(call(GAMES, "game_analysed")) to error
     }
 
     // ---- Plan (blunderprint.mobile_plan)
@@ -278,12 +286,13 @@ object Core {
     }
 
     /** Result of one game's background analysis: [ok] when it's ready to save, [stopped] when the charger went. */
-    data class GameRun(val ok: Boolean, val stopped: Boolean)
+    /** One game's run: [stopped] when the charger was pulled, [engineFailed] when Stockfish died (the run ends). */
+    data class GameRun(val ok: Boolean, val stopped: Boolean, val engineFailed: Boolean = false)
 
     /** Analyses one game in memory on the analysis thread, so the app's screens never wait for it. */
     suspend fun analysisGame(id: Int, number: Int, games: Int, progress: AnalysisProgress): GameRun {
         val o = JSONObject(callOn(analysisDispatcher, ANALYSIS, "analysis_game", id, progress, number, games))
-        return GameRun(o.optBoolean("ok"), o.optBoolean("stopped"))
+        return GameRun(o.optBoolean("ok"), o.optBoolean("stopped"), o.optBoolean("engine_failed") || o.has("error"))
     }
 
     /** Saves a game's analysis unless another device analysed it meanwhile (run a sync round first). */

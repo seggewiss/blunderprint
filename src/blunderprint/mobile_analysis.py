@@ -22,6 +22,7 @@ LAST = "phone_last_analysis"     # device-local: the status line of the last run
 TITLE = "Analyse games while charging"
 HELP = "Only games no device has analysed yet. Your PC analyses them too when it's on."
 NOTHING = "Nothing to analyse."
+WAITS = "Waits for the charger."
 GRACE_MINUTES = 60
 
 
@@ -34,7 +35,12 @@ def _enabled(con: sqlite3.Connection) -> bool:
 
 
 def _settings(con: sqlite3.Connection) -> dict:
-    return {"enabled": _enabled(con), "title": TITLE, "help": HELP, "status": db.get(LAST, con)}
+    """The card: the switch, its help line and the status: the last run's, else whether games wait for the charger."""
+    enabled = _enabled(con)
+    status = db.get(LAST, con) or ""
+    if enabled and status in ("", NOTHING):  # games still in the hour's grace wait too, as the Games place says
+        status = WAITS if _eligible(con, 0) else NOTHING
+    return {"enabled": enabled, "title": TITLE, "help": HELP, "status": status if enabled else ""}
 
 
 def _when(text: object) -> dt.datetime | None:
@@ -109,20 +115,40 @@ _results: dict[int, analysis.GameAnalysis] = {}
 _engine: chess.engine.SimpleEngine | None = None
 
 
+ENGINE_FAILED = "The phone's chess engine stopped. Try again; your PC analyses it too when it's on."
+
+
+class EngineFailed(Exception):
+    """The phone's Stockfish couldn't start or died during a game; the next game starts a new one."""
+
+
 def _analysis_engine() -> chess.engine.SimpleEngine:
     global _engine
     if _engine is None:
         path = phone.engine_path()
         if not path:
-            raise RuntimeError("No chess engine found.")
-        _engine = analysis.open_engine(path, 2)
+            raise EngineFailed("No chess engine found.")
+        try:
+            _engine = analysis.open_engine(path, 2)
+        except (chess.engine.EngineError, OSError) as exc:
+            raise EngineFailed(str(exc)) from exc
     return _engine
+
+
+def _drop_engine() -> None:
+    global _engine
+    if _engine is not None:
+        try:
+            _engine.quit()
+        except (chess.engine.EngineError, OSError, TimeoutError):
+            pass
+    _engine = None
 
 
 def analyse_game(game_id: int, report: Callable[[int, int], None] | None = None,
                  cancelled: Callable[[], bool] | None = None) -> bool:
     """Analyses one game in memory, on the analysis thread, and keeps the result for analysis_save. False when the
-    game is gone or the run was stopped."""
+    game is gone. A stop raises analysis.Cancelled; an engine that dies raises EngineFailed."""
     con = db.connect()
     try:
         row = con.execute("SELECT pgn, user_color, time_control FROM games WHERE id=?", (game_id,)).fetchone()
@@ -131,8 +157,13 @@ def analyse_game(game_id: int, report: Callable[[int, int], None] | None = None,
         limit = analysis.limit_from_settings(con)
     finally:
         con.close()
-    _results[game_id] = analysis.analyse_game(_analysis_engine(), row["pgn"], row["user_color"], row["time_control"],
-                                              limit, report, cancelled)  # a stop raises analysis.Cancelled
+    engine = _analysis_engine()
+    try:
+        _results[game_id] = analysis.analyse_game(engine, row["pgn"], row["user_color"], row["time_control"],
+                                                  limit, report, cancelled)
+    except (chess.engine.EngineError, OSError) as exc:  # EngineTerminatedError too: Stockfish crashed
+        _drop_engine()
+        raise EngineFailed(str(exc)) from exc
     return True
 
 
@@ -144,6 +175,8 @@ def analysis_game(game_id: int, progress: Progress | None = None, number: int = 
         return {"ok": analyse_game(game_id, _report(progress, number, games), _cancelled(progress)), "stopped": False}
     except analysis.Cancelled:
         return {"ok": False, "stopped": True}
+    except EngineFailed:
+        return {"ok": False, "stopped": False, "engine_failed": True}
 
 
 def save_result(con: sqlite3.Connection, game_id: int) -> int | None:
