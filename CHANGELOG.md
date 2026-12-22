@@ -8,6 +8,7 @@ All notable changes to Blunderprint are listed here. The format follows
 
 ### Added
 
+- Phone: the DGT Pegasus over Bluetooth, Lichess sign-in and real Lichess games in Train › Play, and handing the board to the Chess.com app.
 - Games, Plan and analysis on your phone: your games with their board, graph, mistakes and notes; this week's plan
   to tick off; and games analysed while the phone charges.
 - Blunderprint on your phone, first version (`android/`): add the phone once by scanning a code from the desktop, and

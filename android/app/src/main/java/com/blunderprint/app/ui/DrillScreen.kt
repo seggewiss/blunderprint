@@ -62,6 +62,8 @@ fun DrillScreen(
     onUndo: () -> Unit,
     onShare: () -> Unit,
     onIncludeAll: (Boolean) -> Unit,
+    boardLine: String? = null,
+    onBoardLine: () -> Unit = {},
 ) {
     val snackbar = remember { SnackbarHostState() }
     var openWrong by remember { mutableStateOf(false) }
@@ -100,6 +102,7 @@ fun DrillScreen(
                         interactive = !checking,
                     )
                 }
+                boardLine?.let { PegasusLine(line = it, onClick = onBoardLine) }
                 Column(
                     Modifier
                         .weight(1f)

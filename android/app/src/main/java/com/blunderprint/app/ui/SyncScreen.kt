@@ -32,6 +32,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.blunderprint.app.AnalysisSettings
 import com.blunderprint.app.Device
+import com.blunderprint.app.EboardSettings
+import com.blunderprint.app.LichessSettings
 import com.blunderprint.app.SyncScreen as SyncState
 
 /**
@@ -48,6 +50,11 @@ fun SyncScreen(
     onRemove: (Device) -> Unit,
     onStop: () -> Unit,
     onAnalysis: (Boolean) -> Unit,
+    eboard: EboardSettings? = null,
+    lichess: LichessSettings? = null,
+    lichessError: String? = null,
+    onBoard: (String) -> Unit = {},
+    onLichess: (String) -> Unit = {},
 ) {
     Column(
         Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp),
@@ -98,6 +105,10 @@ fun SyncScreen(
                         }
                     }
                     Text(screen.library, fontSize = 13.sp, color = Text2Color, modifier = Modifier.padding(top = 4.dp))
+                }
+                eboard?.let { settings -> EboardCard(settings = settings, onButton = onBoard) }
+                lichess?.let { settings ->
+                    LichessCard(settings = settings, error = lichessError, onButton = onLichess)
                 }
                 analysis?.let { settings ->
                     SectionLabel("Analysis")

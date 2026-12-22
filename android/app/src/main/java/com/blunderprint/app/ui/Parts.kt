@@ -60,9 +60,11 @@ fun SecondaryButton(
     onClick: () -> Unit,
     danger: Boolean = false,
     modifier: Modifier = Modifier.fillMaxWidth().height(48.dp),
+    enabled: Boolean = true,
 ) {
     OutlinedButton(
         onClick = onClick,
+        enabled = enabled,
         modifier = modifier,
         shape = RoundedCornerShape(8.dp),
         border = BorderStroke(1.dp, if (danger) DangerLineColor else BorderColor),
