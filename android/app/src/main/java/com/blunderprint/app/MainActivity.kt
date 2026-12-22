@@ -50,7 +50,9 @@ import com.blunderprint.app.ui.PlanScreen
 import com.blunderprint.app.ui.PlayScreen
 import com.blunderprint.app.ui.ProgressColor
 import com.blunderprint.app.ui.PuzzlesScreen
+import com.blunderprint.app.ui.RecordScreen
 import com.blunderprint.app.ui.ScanScreen
+import com.blunderprint.app.ui.SetupScreen
 import com.blunderprint.app.ui.SessionDoneScreen
 import com.blunderprint.app.ui.SyncScreen
 import com.blunderprint.app.ui.TodayScreen
@@ -70,7 +72,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /** The screens of the phone app. */
-private enum class Screen { JOIN, TYPE, DOWNLOADING, TODAY, SYNC, TRAIN, DRILL, PUZZLES, ENDGAMES, DONE, GAMES, GAME, PLAN, PLAY, BOOKS, BOOK, SCAN, FIX, EXERCISE }
+private enum class Screen { JOIN, TYPE, DOWNLOADING, TODAY, SYNC, TRAIN, DRILL, PUZZLES, ENDGAMES, DONE, GAMES, GAME, PLAN, PLAY, BOOKS, BOOK, SCAN, FIX, EXERCISE, SETUP, RECORD }
 
 /** What the Pegasus follows on the open board screen: its position, the move that led there, and whether the user may move. */
 private data class BoardShown(val fen: String, val last: String, val interactive: Boolean)
@@ -173,6 +175,12 @@ class MainActivity : ComponentActivity() {
         var playSetup by remember { mutableStateOf<PlaySetup?>(null) }
         var playState by remember { mutableStateOf<PlayView?>(null) }
         var playError by remember { mutableStateOf<String?>(null) }
+        // The Pegasus's setup of an exercise, and a game recorded over the board: its start, the game, its end and its save.
+        var setup by remember { mutableStateOf<SetupView?>(null) }
+        var recordStart by remember { mutableStateOf<RecordStartView?>(null) }
+        var record by remember { mutableStateOf<RecordView?>(null) }
+        var recordEnd by remember { mutableStateOf<RecordEndView?>(null) }
+        var recordSaved by remember { mutableStateOf<RecordSavedView?>(null) }
         val boardLine = eboardStatus?.takeIf { it.known }?.line  // shown under a board screen once a board was connected
         val boardTick by Pegasus.changes.collectAsState()
         val playRequest by playRequests.collectAsState()
@@ -535,6 +543,12 @@ class MainActivity : ComponentActivity() {
             if (eboardStatus?.connected == true) screen = Screen.SYNC else Pegasus.connect(this@MainActivity)
         }
 
+        // Shows the game being recorded: its lights (the move to copy) go to the Pegasus.
+        fun showRecord(view: RecordView) {
+            record = view
+            Pegasus.lights(view.leds)
+        }
+
         // A move the Pegasus's board made is played on the open board screen, as a tap is.
         fun boardMove(uci: String) {
             when (screen) {
@@ -548,8 +562,84 @@ class MainActivity : ComponentActivity() {
                     answered()
                 }
                 Screen.PLAY -> scope.launch { playState = Core.playMove(uci) }
+                Screen.EXERCISE -> scope.launch {
+                    exercise = Core.exerciseMove(uci)
+                    answered()
+                }
+                Screen.RECORD -> if (record != null) scope.launch { showRecord(Core.recordMove(uci)) }
                 else -> Unit
             }
+        }
+
+        // Shows a setup view: its lights go to the Pegasus.
+        fun showSetup(view: SetupView) {
+            setup = view
+            Pegasus.lights(view.leds)
+        }
+
+        // Turns the Pegasus's lights off, as a screen without a board does (the core's position of none).
+        suspend fun lightsOff() {
+            Pegasus.lights(Core.eboardPosition("", "", false).leds)
+        }
+
+        // Opens the setup of the open exercise on the board: the first step's lights go to the Pegasus.
+        suspend fun openSetup() {
+            showSetup(Core.setupStart(exercise?.uid.orEmpty()))
+            screen = Screen.SETUP
+        }
+
+        // Leaves the setup for the exercise: the setup stops and the lights go off.
+        suspend fun leaveSetup() {
+            Core.setupStop()
+            lightsOff()
+            setup = null
+            screen = Screen.EXERCISE
+        }
+
+        // A button of the setup, by its id: "all" lights every target square, "screen" solves on the screen, and
+        // "connect" connects the board (the no-board card).
+        suspend fun setupButton(id: String) {
+            when (id) {
+                "all" -> showSetup(Core.setupAll())
+                "connect" -> Pegasus.connect(this@MainActivity)
+                "screen" -> leaveSetup()
+                else -> Unit
+            }
+        }
+
+        // Shows the start screen of a recording: its lights (the start position) go to the Pegasus.
+        fun showRecordStart(view: RecordStartView) {
+            recordStart = view
+            Pegasus.lights(view.leds)
+        }
+
+        // Record a game, from Train › Play: the start screen, with the start position's lights.
+        suspend fun openRecord() {
+            record = null
+            recordEnd = null
+            recordSaved = null
+            showRecordStart(Core.recordScreen())
+            screen = Screen.RECORD
+        }
+
+        // Leaves a recording for Train's Play: the lights go off.
+        suspend fun leaveRecord() {
+            if (recordSaved == null) Core.recordStop()
+            lightsOff()
+            record = null
+            recordEnd = null
+            recordSaved = null
+            screen = Screen.PLAY
+        }
+
+        // Saves the recording as a game with the result the dialog chose. The game is in Games, and it's analysed then.
+        suspend fun saveRecord(result: String) {
+            recordEnd = null
+            val saved = Core.recordSave(result)
+            recordSaved = saved
+            lightsOff()
+            if (saved.gameId != null) AnalysisWorker.schedule(this@MainActivity)
+            answered()
         }
 
         // The Lichess sign-in: Lichess's own page opens in the browser, and the card polls until it's done.
@@ -827,6 +917,19 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(boardTick) {
             eboardStatus = Core.eboardStatus()
             if (screen == Screen.SYNC) eboardSettings = Core.eboardSettings()
+            // The setup goes on with what stands on the board; the start screen of a recording shows when it matches.
+            if (screen == Screen.SETUP) showSetup(Core.setupOccupancy())
+            if (screen == Screen.RECORD && record == null) showRecordStart(Core.recordScreen())
+        }
+
+        // The position stands: the exercise opens after a moment, and its board then follows the Pegasus.
+        LaunchedEffect(setup?.done) {
+            if (setup?.done == null) return@LaunchedEffect
+            delay(1500)
+            if (screen == Screen.SETUP) {
+                setup = null
+                screen = Screen.EXERCISE
+            }
         }
 
         // The position of the open board screen goes to the Pegasus: its lights show the move to copy.
@@ -837,6 +940,7 @@ class MainActivity : ComponentActivity() {
             }
             Screen.ENDGAMES -> endgame?.board?.let { BoardShown(it.fen, "", it.legal.isNotEmpty()) }
             Screen.PLAY -> playState?.board?.let { BoardShown(it.fen, "", it.legal.isNotEmpty()) }
+            Screen.EXERCISE -> exercise?.board?.let { BoardShown(it.fen, "", it.legal.isNotEmpty()) }
             else -> null
         }
         LaunchedEffect(shown) {
@@ -1183,6 +1287,8 @@ class MainActivity : ComponentActivity() {
                 )
                 Screen.EXERCISE -> ExerciseScreen(
                     view = exercise,
+                    boardKnown = eboardStatus?.known == true,
+                    onSetup = { scope.launch { openSetup() } },
                     onBack = { scope.launch { leaveExercise() } },
                     onMove = { uci ->
                         scope.launch {
@@ -1238,6 +1344,44 @@ class MainActivity : ComponentActivity() {
                     onNewGame = { scope.launch { newPlayGame() } },
                     onChessCom = { scope.launch { playChessCom() } },
                     onBoardLine = { boardLineTap() },
+                    onRecord = { scope.launch { openRecord() } },
+                )
+                Screen.SETUP -> SetupScreen(
+                    view = setup,
+                    boardLine = boardLine,
+                    onBack = { scope.launch { leaveSetup() } },
+                    onButton = { id -> scope.launch { setupButton(id) } },
+                    onBoardLine = { boardLineTap() },
+                )
+                Screen.RECORD -> RecordScreen(
+                    start = recordStart,
+                    view = record,
+                    end = recordEnd,
+                    saved = recordSaved,
+                    boardLine = boardLine,
+                    onBack = { scope.launch { leaveRecord() } },
+                    onSide = { side -> scope.launch { showRecordStart(Core.recordSet("side", side)) } },
+                    onOpponent = { name -> scope.launch { showRecordStart(Core.recordSet("opponent", name)) } },
+                    onStart = { scope.launch { showRecord(Core.recordBegin()) } },
+                    onMove = { uci -> scope.launch { showRecord(Core.recordMove(uci)) } },
+                    onTakeBack = { scope.launch { showRecord(Core.recordTakeback()) } },
+                    onEnd = { scope.launch { recordEnd = Core.recordEnd() } },
+                    onSave = { result -> scope.launch { saveRecord(result) } },
+                    onKeep = { recordEnd = null },
+                    onOpenGame = { id ->
+                        scope.launch {
+                            recordSaved = null
+                            record = null
+                            openGame(id)
+                        }
+                    },
+                    onBackToTrain = {
+                        recordSaved = null
+                        record = null
+                        screen = Screen.TRAIN
+                    },
+                    onConnect = { Pegasus.connect(this@MainActivity) },
+                    onBoardLine = { boardLineTap() },
                 )
                 Screen.DONE -> sessionDone?.let { finished ->
                     SessionDoneScreen(
@@ -1276,6 +1420,11 @@ class MainActivity : ComponentActivity() {
                     screen == Screen.FIX || screen == Screen.EXERCISE,
             ) {
                 scope.launch { booksBack() }
+            }
+
+            // Android back on the setup goes to the exercise; on a recording, to Train's Play.
+            BackHandler(enabled = screen == Screen.SETUP || screen == Screen.RECORD) {
+                scope.launch { if (screen == Screen.SETUP) leaveSetup() else leaveRecord() }
             }
 
             if (photoSheet) {

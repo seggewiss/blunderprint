@@ -50,6 +50,7 @@ import com.blunderprint.app.R
  * book's mark card for another task ([ExerciseView.mark]), the line to step through ([ExerciseView.line], [onStep]
  * with -1 or 1), the buttons by their id (skip, show, next), and the page-done card when the page is finished.
  * [onScan] gets the next page's number to scan; [onBooks] goes back to the Books. [view] is null while it loads.
+ * With a [boardKnown] Pegasus, an exercise before its first move has the "Set up on the board" button ([onSetup]).
  */
 @Composable
 fun ExerciseScreen(
@@ -63,6 +64,8 @@ fun ExerciseScreen(
     onNext: () -> Unit,
     onScan: (Int?) -> Unit,
     onBooks: () -> Unit,
+    boardKnown: Boolean,
+    onSetup: () -> Unit,
 ) {
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
@@ -87,7 +90,7 @@ fun ExerciseScreen(
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    ExerciseDetails(view, onStep, onMark, onSkip, onShow, onNext, onScan, onBooks)
+                    ExerciseDetails(view, onStep, onMark, onSkip, onShow, onNext, onScan, onBooks, boardKnown, onSetup)
                 }
             }
         } else {
@@ -99,7 +102,7 @@ fun ExerciseScreen(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                ExerciseDetails(view, onStep, onMark, onSkip, onShow, onNext, onScan, onBooks)
+                ExerciseDetails(view, onStep, onMark, onSkip, onShow, onNext, onScan, onBooks, boardKnown, onSetup)
             }
         }
     }
@@ -115,7 +118,8 @@ private fun ExerciseBoard(view: ExerciseView, onMove: (String) -> Unit, modifier
 }
 
 /** The words under the board, in order: the sub-line, a failure, the prompt and hint, the verdict, the booklet's mark, the
- * line, the buttons by id, and the page-done card. */
+ * line, the buttons by id, "Set up on the board" (with a known Pegasus, before the first move), and the page-done
+ * card. */
 @Composable
 private fun ExerciseDetails(
     view: ExerciseView,
@@ -126,6 +130,8 @@ private fun ExerciseDetails(
     onNext: () -> Unit,
     onScan: (Int?) -> Unit,
     onBooks: () -> Unit,
+    boardKnown: Boolean,
+    onSetup: () -> Unit,
 ) {
     if (view.sub.isNotEmpty()) {
         Text(view.sub, fontSize = 13.sp, color = Text2Color)
@@ -149,6 +155,9 @@ private fun ExerciseDetails(
             "skip" -> SecondaryButton(text = button.label, onClick = onSkip)
             else -> Unit
         }
+    }
+    if (boardKnown && view.kind != "positions" && !view.answered && (view.line?.pos ?: 0) == 0) {
+        SecondaryButton(text = "Set up on the board", onClick = onSetup)
     }
     view.done?.let { done -> DoneCard(done = done, onScan = onScan, onBooks = onBooks) }
 }

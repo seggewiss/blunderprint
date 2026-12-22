@@ -1003,6 +1003,8 @@ data class ExerciseView(
     val line: ExerciseLine? = null,
     val buttons: List<Choice> = emptyList(),
     val done: ExerciseDone? = null,
+    /** The exercise's own id, sent to the core when the exercise is set up on the Pegasus. */
+    val uid: String = "",
     val pageUid: String = "",
     val bookUid: String = "",
     val failure: Problem? = null,
@@ -1169,6 +1171,7 @@ internal fun parseExercise(json: String): ExerciseView {
         done = o.optJSONObject("done")?.let { d ->
             ExerciseDone(title = d.optString("title"), text = d.optString("text"), nextPage = d.optIntOrNull("next_page"), buttons = d.choices("buttons"))
         },
+        uid = o.optString("uid"),
         pageUid = o.optString("page_uid"),
         bookUid = o.optString("book_uid"),
     )
@@ -1470,5 +1473,167 @@ internal fun parsePlayView(json: String): PlayView {
         },
         url = o.optString("url"),
         error = errorOf(o),
+    )
+}
+
+/** One step of the setup: its words, whether it is done, and whether it is the current one. */
+data class SetupStep(val text: String, val done: Boolean, val current: Boolean)
+
+/** The card of a Pegasus that isn't connected: its words and its buttons (ids "connect" and "screen"). */
+data class NoBoard(val title: String, val text: String, val buttons: List<Choice>)
+
+/**
+ * The setup of an exercise's position on the Pegasus. [steps] are the groups of pieces with their ticks, [current] the
+ * step's words and [wrong] the box of a square that must stay empty. [buttons] have the ids "all" and "screen". [done]
+ * is set when the position stands. [leds] are the lights to write. [problem] is set when the call failed.
+ */
+data class SetupView(
+    val title: String = "",
+    val sub: String = "",
+    val steps: List<SetupStep> = emptyList(),
+    val current: Notice? = null,
+    val wrong: Notice? = null,
+    val note: String = "",
+    val buttons: List<Choice> = emptyList(),
+    val done: Notice? = null,
+    val leds: String = "",
+    val noBoard: NoBoard? = null,
+    val problem: Problem? = null,
+)
+
+/** The start button's label and whether it is enabled. */
+data class RecordStart(val label: String, val enabled: Boolean)
+
+/**
+ * The start screen of a recording: the title, the side ([sides] by id, and the chosen [side]), the opponent's name,
+ * the [waiting] line ("" when the board shows the start position), the start button, the lights and the no-board card.
+ */
+data class RecordStartView(
+    val title: String = "",
+    val sides: List<Choice> = emptyList(),
+    val side: String = "",
+    val opponent: String = "",
+    val waiting: String = "",
+    val start: RecordStart = RecordStart(label = "", enabled = false),
+    val leds: String = "",
+    val noBoard: NoBoard? = null,
+    val problem: Problem? = null,
+)
+
+/** One button under a game being recorded: its id ("takeback" or "end"), label and whether it is enabled. */
+data class RecordButton(val id: String, val label: String, val enabled: Boolean)
+
+/** A game being recorded: its board, its moves (numbered SAN), its status line, its buttons and the lights. */
+data class RecordView(
+    val board: Board? = null,
+    val moves: List<String> = emptyList(),
+    val status: String = "",
+    val buttons: List<RecordButton> = emptyList(),
+    val leds: String = "",
+    val problem: Problem? = null,
+)
+
+/** The end of a recording: the dialog's title, its results (ids "1-0", "1/2-1/2", "0-1" or "*"), and its buttons. */
+data class RecordEndView(
+    val title: String = "",
+    val results: List<Choice> = emptyList(),
+    val save: String = "",
+    val keep: String = "",
+    val problem: Problem? = null,
+)
+
+/** The saved card: its words, the game's id in Games (null when it isn't there) and its buttons ("open" or "train"). */
+data class RecordSavedView(
+    val title: String = "",
+    val text: String = "",
+    val gameId: Int? = null,
+    val buttons: List<Choice> = emptyList(),
+    val problem: Problem? = null,
+)
+
+/**
+ * The problem of a failed call: only a string "error" is one. A view's "error" object (a box of its own) is not, and
+ * the view keeps its words.
+ */
+private fun JSONObject.failedCall(): Problem? = if (opt("error") is String) problemOf(this) else null
+
+/** The card of a Pegasus that isn't connected, or null when the answer has none. */
+private fun JSONObject.noBoard(): NoBoard? = optJSONObject("no_board")?.let { n ->
+    NoBoard(title = n.optString("title"), text = n.optString("text"), buttons = n.choices("buttons"))
+}
+
+/** The setup of an exercise's position on the Pegasus. */
+internal fun parseSetup(json: String): SetupView {
+    val o = JSONObject(json)
+    return SetupView(
+        title = o.optString("title"),
+        sub = o.optString("sub"),
+        steps = o.optJSONArray("steps").objects().map { s ->
+            SetupStep(text = s.optString("text"), done = s.optBoolean("done"), current = s.optBoolean("current"))
+        },
+        current = o.notice("current"),
+        wrong = o.notice("wrong"),
+        note = o.optString("note"),
+        buttons = o.choices("buttons"),
+        done = o.notice("done"),
+        leds = o.optString("leds"),
+        noBoard = o.noBoard(),
+        problem = o.failedCall(),
+    )
+}
+
+/** The start screen of a recording. */
+internal fun parseRecordStart(json: String): RecordStartView {
+    val o = JSONObject(json)
+    val start = o.optJSONObject("start") ?: JSONObject()
+    return RecordStartView(
+        title = o.optString("title"),
+        sides = o.choices("sides"),
+        side = o.optString("side"),
+        opponent = o.optString("opponent"),
+        waiting = o.optString("waiting"),
+        start = RecordStart(label = start.optString("label"), enabled = start.optBoolean("enabled")),
+        leds = o.optString("leds"),
+        noBoard = o.noBoard(),
+        problem = o.failedCall(),
+    )
+}
+
+/** A game being recorded: its board, moves, status and buttons. */
+internal fun parseRecord(json: String): RecordView {
+    val o = JSONObject(json)
+    return RecordView(
+        board = o.board(),
+        moves = o.optJSONArray("moves").strings(),
+        status = o.optString("status"),
+        buttons = o.optJSONArray("buttons").objects().map { b ->
+            RecordButton(id = b.optString("id"), label = b.optString("label"), enabled = b.optBoolean("enabled"))
+        },
+        leds = o.optString("leds"),
+        problem = o.failedCall(),
+    )
+}
+
+/** The end of a recording: the dialog's title, results and buttons. */
+internal fun parseRecordEnd(json: String): RecordEndView {
+    val o = JSONObject(json)
+    return RecordEndView(
+        title = o.optString("title"),
+        results = o.choices("results"),
+        save = o.optString("save"),
+        keep = o.optString("keep"),
+        problem = o.failedCall(),
+    )
+}
+
+/** The saved card of a recording: its words, the game's id and its buttons. */
+internal fun parseRecordSaved(json: String): RecordSavedView {
+    val o = JSONObject(json)
+    return RecordSavedView(
+        title = o.optString("title"),
+        text = o.optString("text"),
+        gameId = o.optIntOrNull("game_id"),
+        buttons = o.choices("buttons"),
+        problem = o.failedCall(),
     )
 }

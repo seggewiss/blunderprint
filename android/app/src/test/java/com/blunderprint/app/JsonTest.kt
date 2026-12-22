@@ -697,4 +697,87 @@ class JsonTest {
         assertEquals("Connect Lichess first.", view.error)
         assertEquals("", view.state)
     }
+
+    @Test
+    fun setupViewWithStepsCurrentAndWrongSquare() {
+        val setup = parseSetup(
+            """{"title": "Set up exercise 1", "sub": "Chess Puzzles · page 14",
+                "steps": [{"text": "Board cleared", "done": true, "current": false},
+                          {"text": "Kings e1, e8", "done": false, "current": true}],
+                "current": {"title": "Kings on e1 and e8", "text": "Step 2 of 4. Put them on the lit squares; the next step starts by itself."},
+                "wrong": {"title": "Something stands on e4, which stays empty", "text": "Take it off; e4 is lit. The setup goes on by itself."},
+                "note": "The Pegasus feels where pieces stand, not which ones.",
+                "buttons": [{"id": "all", "label": "Light all squares"}, {"id": "screen", "label": "Solve on screen"}],
+                "done": null, "leds": "0b0c", "no_board": null}"""
+        )
+        assertNull(setup.problem)
+        assertEquals(listOf(true, false), setup.steps.map { it.done })
+        assertTrue(setup.steps[1].current)
+        assertEquals("Kings on e1 and e8", setup.current!!.title)
+        assertEquals("Something stands on e4, which stays empty", setup.wrong!!.title)
+        assertEquals(Choice("screen", "Solve on screen"), setup.buttons[1])
+        assertNull(setup.done)
+        assertNull(setup.noBoard)
+        assertEquals("0b0c", setup.leds)
+    }
+
+    @Test
+    fun setupNoBoardAndFailedCall() {
+        val noBoard = parseSetup(
+            """{"title": "Set up exercise 1", "steps": [], "no_board": {"title": "The Pegasus isn't connected",
+                "text": "Turn it on, or set the position up by hand from the screen.",
+                "buttons": [{"id": "connect", "label": "Connect"}, {"id": "screen", "label": "Set up by hand"}]}}"""
+        )
+        assertEquals("Set up by hand", noBoard.noBoard!!.buttons[1].label)
+        assertNull(noBoard.problem)
+
+        val failed = parseSetup("""{"error": "error", "text": "Something went wrong: no exercise."}""")
+        assertEquals(Problem("error", "Something went wrong: no exercise."), failed.problem)
+        assertTrue(failed.steps.isEmpty())
+    }
+
+    @Test
+    fun recordStartAndRecordingViews() {
+        val start = parseRecordStart(
+            """{"title": "Record a game", "sides": [{"id": "white", "label": "White"}, {"id": "black", "label": "Black"}],
+                "side": "white", "opponent": "", "waiting": "Set up the start position on the board.",
+                "start": {"label": "Waiting for the start position…", "enabled": false}, "leds": "0d02", "no_board": null}"""
+        )
+        assertEquals(Choice("black", "Black"), start.sides[1])
+        assertFalse(start.start.enabled)
+        assertEquals("0d02", start.leds)
+        assertNull(start.noBoard)
+
+        val view = parseRecord(
+            """{"board": {"svg": "<svg/>", "fen": "8/8/8/8/8/8/8/8 w - - 0 1", "flip": false, "legal": ["e2e4"], "promotion": "queen"},
+                "moves": ["1. e4", "e5"], "status": "White to move.",
+                "buttons": [{"id": "takeback", "label": "Take back", "enabled": true}, {"id": "end", "label": "End the game", "enabled": true}],
+                "leds": ""}"""
+        )
+        assertEquals(listOf("1. e4", "e5"), view.moves)
+        assertEquals("takeback", view.buttons[0].id)
+        assertEquals(listOf("e2e4"), view.board!!.legal)
+        assertNull(view.problem)
+    }
+
+    @Test
+    fun recordEndChoicesAndSavedCard() {
+        val end = parseRecordEnd(
+            """{"title": "How did it end?", "results": [{"id": "1-0", "label": "1-0"}, {"id": "1/2-1/2", "label": "½-½"},
+                {"id": "0-1", "label": "0-1"}, {"id": "*", "label": "Unfinished"}], "save": "Save the game", "keep": "Keep recording"}"""
+        )
+        assertEquals("*", end.results[3].id)
+        assertEquals("Keep recording", end.keep)
+
+        val saved = parseRecordSaved(
+            """{"title": "Saved: you – opponent, 1-0", "text": "It's in the Games tab now and gets analysed there.",
+                "game_id": 42, "buttons": [{"id": "open", "label": "Open the game"}, {"id": "train", "label": "Back to Train"}]}"""
+        )
+        assertEquals(42, saved.gameId)
+        assertEquals("train", saved.buttons[1].id)
+
+        val failed = parseRecordSaved("""{"error": "error", "text": "Gone."}""")
+        assertNull(failed.gameId)
+        assertEquals(Problem("error", "Gone."), failed.problem)
+    }
 }

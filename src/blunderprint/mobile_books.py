@@ -803,6 +803,7 @@ def _view(x: _Ex | None = None, error: str = "") -> dict:
     positions = x.task == books.POSITIONS
     board, last, arrows = _on_board(x)
     out = {
+        "uid": x.row["uid"],  # the exercise's own uid: mobile_setup.setup_start takes it
         "title": f"Position {n} of {x.count}" if positions else f"Exercise {n} of {x.count}",
         "sub": POSITION_SUB if positions else f"{x.book} · page {x.page}",
         "board": _board(board, x.orientation, lastmove=last, arrows=arrows, interactive=not x.answered and not x.mark),
