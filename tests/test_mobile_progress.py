@@ -140,7 +140,7 @@ def test_tiles_and_their_subs(library: dict[str, int]) -> None:
     assert tiles["Games analysed"] == {"title": "Games analysed", "value": "2", "sub": "of 3 games in range", "good": None}
     assert tiles["Accuracy"] == {"title": "Accuracy", "value": "75%", "sub": "average", "good": None}
     assert tiles["Blunders per game"] == {"title": "Blunders per game", "value": "0.5", "sub": "average", "good": None}
-    assert tiles["Score"] == {"title": "Score", "value": "50%", "sub": "1 wins in 3 games", "good": None}
+    assert tiles["Score"] == {"title": "Score", "value": "50%", "sub": "1 win in 3 games", "good": None}
     assert tiles["Current rating"] == {"title": "Current rating", "value": "1250", "sub": "rapid · +50 in range",
                                        "good": True}
 
@@ -198,11 +198,11 @@ def test_the_bars_count_the_mistakes_phases_pieces_and_minutes(library: dict[str
     assert [r["label"] for r in bars["cats"]["rows"]] == ["Hung a piece", "Opening", "Positional"]
     assert bars["phases"]["title"] == "When it goes wrong"
     assert bars["phases"]["rows"] == [{"label": "Opening", "value": 2.0, "text": "2 errors"},
-                                      {"label": "Middlegame", "value": 1.0, "text": "1 errors"},
-                                      {"label": "Endgame", "value": 1.0, "text": "1 errors"}]
+                                      {"label": "Middlegame", "value": 1.0, "text": "1 error"},
+                                      {"label": "Endgame", "value": 1.0, "text": "1 error"}]
     assert bars["pieces"]["empty"] == "No hung pieces in these games"
     assert sorted(r["label"] for r in bars["pieces"]["rows"]) == ["Knight", "Queen"]
-    assert bars["pieces"]["rows"][0]["text"] == "1 times"
+    assert bars["pieces"]["rows"][0]["text"] == "1 time"
     assert bars["areas"]["title"] == "Training time, last 28 days" and bars["areas"]["empty"] == "Nothing logged yet"
     assert bars["areas"]["rows"] == [{"label": "Puzzles", "value": 30.0, "text": "30 min (0.5 h)"}]
 
@@ -213,7 +213,7 @@ def test_openings_and_recent_mistakes_with_their_game_and_ply(library: dict[str,
     assert openings["title"] == "Openings" and openings["text"] == "Score and errors per opening, most played first"
     assert openings["rows"] == [
         {"title": "Italian Game", "line": "Black · 2 games · score 50% · accuracy 75% · 0.5 blunders/game"},
-        {"title": "Sicilian Defence", "line": "Black · 1 games · score 50% · accuracy – · – blunders/game"},
+        {"title": "Sicilian Defence", "line": "Black · 1 game · score 50%"},
     ]
     recent = screen["recent"]
     assert recent["title"] == "Recent mistakes and blunders" and recent["text"] == "Tap one to open it in the game"

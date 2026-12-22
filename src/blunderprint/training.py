@@ -108,12 +108,17 @@ def how_text(level: int | None) -> str:
               f"{round(srs.retention() * 100)} %: mistakes tomorrow, the others later.")
 
 
-def counter_text(con: sqlite3.Connection, level: int | None) -> str:
-    """The Drill's counter line: cards due today, what came back today, and the cards set aside for this level."""
+def due_counts(con: sqlite3.Connection, level: int | None) -> tuple[int, int]:
+    """(own mistakes, missed puzzles) due today, as the Drill counts them: cards set aside for this level left out."""
     hide = f" AND NOT {human.SET_ASIDE}" if level is not None else ""
     own = con.execute(f"SELECT COUNT(*) FROM drill d WHERE due <= ? AND suspended IS NULL{hide}",
                       (db.today(),)).fetchone()[0]
-    missed = puzzles.due_count(con)
+    return own, puzzles.due_count(con)
+
+
+def counter_text(con: sqlite3.Connection, level: int | None) -> str:
+    """The Drill's counter line: cards due today, what came back today, and the cards set aside for this level."""
+    own, missed = due_counts(con, level)
     due = f"{own + missed} due today" + (f" ({own} own mistakes, {missed} missed puzzles)" if missed else "")
     limit = srs.daily_limit(con)
     done = srs.reviewed_on(con)

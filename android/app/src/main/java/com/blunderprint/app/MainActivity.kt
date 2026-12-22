@@ -163,6 +163,7 @@ class MainActivity : ComponentActivity() {
         var gameProgress by remember { mutableStateOf<String?>(null) }    // the analysis's words while it runs
         var gameError by remember { mutableStateOf<String?>(null) }       // why Analyse now failed
         var fromPlan by remember { mutableStateOf(false) }                // the drill or puzzles came from the Plan
+        var gameBack by remember { mutableStateOf(Screen.GAMES) }         // where Back from a game goes
         var gameCategories by remember { mutableStateOf<GameCategories?>(null) }
         var gameSaved by remember { mutableStateOf("") }                  // the core's "Saved" after a note
         var plan by remember { mutableStateOf<PlanView?>(null) }
@@ -278,6 +279,7 @@ class MainActivity : ComponentActivity() {
             scope.launch {
                 today = Core.tick(id, isDone)
                 SyncWorker.soon(this@MainActivity)
+                TodayWidget.refresh(this@MainActivity)
             }
         }
 
@@ -471,6 +473,7 @@ class MainActivity : ComponentActivity() {
 
         // Opens a game (at its first mistake of yours, or at the start); its note and progress start empty.
         suspend fun openGame(id: Int) {
+            gameBack = Screen.GAMES
             gameSaved = ""
             gameProgress = null
             gameError = null
@@ -578,6 +581,7 @@ class MainActivity : ComponentActivity() {
         // Opens a game at [ply] (a recent mistake of the Progress): the game is opened, then its move at that ply is shown.
         suspend fun openGameAt(id: Int, ply: Int) {
             openGame(id)
+            gameBack = Screen.PROGRESS
             game = Core.gameGoto(ply)
         }
 
@@ -1239,7 +1243,7 @@ class MainActivity : ComponentActivity() {
                     onBack = {
                         game = null
                         gameCategories = null
-                        screen = Screen.GAMES
+                        screen = gameBack
                     },
                     onMenu = { id -> scope.launch { gameMenu(id) } },
                     onStep = { delta -> scope.launch { game = Core.gameStep(delta) } },
@@ -1481,7 +1485,7 @@ class MainActivity : ComponentActivity() {
                     Screen.GAME -> {
                         game = null
                         gameCategories = null
-                        screen = Screen.GAMES
+                        screen = gameBack
                     }
                     Screen.REVIEW -> screen = Screen.PROGRESS
                     else -> screen = Screen.TODAY

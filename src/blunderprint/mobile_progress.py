@@ -47,6 +47,11 @@ def _avg(rows: list[sqlite3.Row], key: str) -> float | None:
     return sum(vals) / len(vals) if vals else None
 
 
+def _count(n: int, word: str) -> str:
+    """'1 game', '2 games'."""
+    return f"{n} {word}{'' if n == 1 else 's'}"
+
+
 def _tile(title: str, value: str, sub: str = "", good: bool | None = None) -> dict:
     return {"title": title, "value": value, "sub": sub, "good": good}
 
@@ -55,7 +60,7 @@ def _tiles(games: list[sqlite3.Row], analysed: list[sqlite3.Row], all_analysed: 
     """The five tiles. The window is compared with the same number of games before it."""
     n = len(analysed)
     prev = all_analysed[-2 * n:-n] if n and len(all_analysed) >= 2 * n else []
-    tiles = [_tile("Games analysed", str(n), f"of {len(games)} games in range")]
+    tiles = [_tile("Games analysed", str(n), f"of {_count(len(games), 'game')} in range")]
 
     acc, acc_prev = _avg(analysed, "accuracy"), _avg(prev, "accuracy")
     if acc is None:
@@ -80,7 +85,7 @@ def _tiles(games: list[sqlite3.Row], analysed: list[sqlite3.Row], all_analysed: 
     if decided:
         score = sum(_points(g["user_result"]) for g in decided)
         wins = sum(1 for g in decided if g["user_result"] == "win")
-        tiles.append(_tile("Score", f"{100 * score / len(decided):.0f}%", f"{wins} wins in {len(decided)} games"))
+        tiles.append(_tile("Score", f"{100 * score / len(decided):.0f}%", f"{_count(wins, 'win')} in {_count(len(decided), 'game')}"))
     else:
         tiles.append(_tile("Score", "–"))
 
@@ -139,14 +144,14 @@ def _bars(con: sqlite3.Connection, analysed: list[sqlite3.Row]) -> list[dict]:
     return [
         {"id": "cats", "title": "Your mistake types",
          "text": "Mistakes and blunders in the games that count. Your training focus comes from this.", "empty": "",
-         "rows": [{"label": c, "value": float(k), "text": f"{k} of {len(rows)} errors ({100 * k / total:.0f}%)"}
+         "rows": [{"label": c, "value": float(k), "text": f"{k} of {_count(len(rows), 'error')} ({100 * k / total:.0f}%)"}
                   for c, k in cats.most_common()]},
         {"id": "phases", "title": "When it goes wrong", "text": "Mistakes and blunders by game phase", "empty": "",
-         "rows": [{"label": p.capitalize(), "value": float(ph.get(p, 0)), "text": f"{ph.get(p, 0)} errors"}
+         "rows": [{"label": p.capitalize(), "value": float(ph.get(p, 0)), "text": _count(ph.get(p, 0), "error")}
                   for p in ("opening", "middlegame", "endgame") if rows]},
         {"id": "pieces", "title": "Pieces you hang", "text": "Pieces lost to 'Hung a piece' errors",
          "empty": "No hung pieces in these games",
-         "rows": [{"label": p.capitalize(), "value": float(k), "text": f"{k} times"} for p, k in hp.most_common()]},
+         "rows": [{"label": p.capitalize(), "value": float(k), "text": _count(k, "time")} for p, k in hp.most_common()]},
         {"id": "areas", "title": "Training time, last 28 days", "text": "Minutes per area from the Today tab",
          "empty": "Nothing logged yet",
          "rows": [{"label": a, "value": float(k), "text": f"{k} min ({k / 60:.1f} h)"} for a, k in am.most_common()]},
@@ -157,11 +162,12 @@ def _openings(games: list[sqlite3.Row]) -> dict:
     rows = []
     for o in stats.opening_stats(games):
         score = f"{o['score']:.0f}%" if o["score"] is not None else "–"
-        acc = f"{o['accuracy']:.0f}%" if o["accuracy"] is not None else "–"
-        bl = f"{o['blunders']:.1f}" if o["blunders"] is not None else "–"
-        rows.append({"title": o["opening"],
-                     "line": f"{o['color'].capitalize()} · {o['games']} games · score {score} · accuracy {acc} · "
-                             f"{bl} blunders/game"})
+        parts = [o["color"].capitalize(), _count(o["games"], "game"), f"score {score}"]
+        if o["accuracy"] is not None:  # unanalysed games have neither: left out rather than shown as dashes
+            parts.append(f"accuracy {o['accuracy']:.0f}%")
+        if o["blunders"] is not None:
+            parts.append(f"{o['blunders']:.1f} blunders/game")
+        rows.append({"title": o["opening"], "line": " · ".join(parts)})
     return {"title": "Openings", "text": "Score and errors per opening, most played first", "rows": rows}
 
 

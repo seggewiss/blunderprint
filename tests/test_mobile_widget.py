@@ -90,3 +90,12 @@ def test_the_cards_due_words_for_none_one_and_many(con: sqlite3.Connection, wedn
     con.execute("INSERT INTO drill(game_id, ply, due) VALUES (?, 5, ?)", (gid, db.today()))
     con.commit()
     assert _view()["cards"] == "2 cards due"
+
+
+def test_a_card_set_aside_for_the_drills_level_is_not_due(con: sqlite3.Connection, wednesday: dt.date) -> None:
+    gid = _mistakes(con, [3, 5])
+    # the PC's solutions: ply 3 has a human move, at ply 5 only an engine finds the fix (set aside, as the Drill says)
+    con.execute("INSERT INTO drill_human(game_id, ply, level, uci, san) VALUES (?, 3, 1500, 'e2e4', 'e4')", (gid,))
+    con.execute("INSERT INTO drill_human(game_id, ply, level, uci, san) VALUES (?, 5, 1500, NULL, NULL)", (gid,))
+    con.commit()
+    assert _view()["cards"] == "1 card due"
