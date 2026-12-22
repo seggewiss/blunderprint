@@ -805,13 +805,16 @@ class MainActivity : ComponentActivity() {
             openFix(n)
         }
 
-        // Saves the read page: at once when it's new, or with [replace] over the page already in its book.
+        // Saves the read page: at once when it's new, or with [replace] over the page already in its book. A save the core
+        // refuses (its problem: no book, no page number, a diagram to check) shows those words on the page.
         suspend fun savePage(replace: Boolean) {
             val result = Core.scanSave(replace)
             saveResult = result
             if (result.saved) {
                 deletePhotos()
                 answered()
+            } else if (result.problem.isNotEmpty()) {
+                scanView = Core.scanView()
             }
         }
 

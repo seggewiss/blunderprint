@@ -69,9 +69,11 @@ fun ScanScreen(
     onSolve: () -> Unit,
     onLater: () -> Unit,
 ) {
+    // The saved card has its own title ("Page 14 saved: 12 exercises"); otherwise the read page's ("12 diagrams found").
+    val saved = save?.takeIf { it.saved }
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         BackBar(
-            title = view?.title?.takeIf { it.isNotEmpty() } ?: "Scan a page",
+            title = saved?.title ?: view?.title?.takeIf { it.isNotEmpty() } ?: "Scan a page",
             backLabel = "Back to Books",
             onBack = onBack,
         )
@@ -217,6 +219,7 @@ private fun ScanBody(
             pageText = typed.filter { it.isDigit() }.take(4)
             onPage(pageText.toIntOrNull())
         },
+        placeholder = { Text("Page") },
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         colors = fieldColors(),

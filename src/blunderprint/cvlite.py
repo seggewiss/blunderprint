@@ -485,10 +485,12 @@ def remap(src: np.ndarray, map1: np.ndarray, map2: np.ndarray, interpolation: in
         return np.zeros(map_x.shape + picture.shape[2:], np.uint8)
     split = map_x.shape[1] // 16 * 16
     parts = []
+    # The column slices are copied into contiguous arrays: numpy's strided float loops on the phone's arm64 build
+    # crashed (SIGSEGV in np.floor) on a page whose boards aren't a multiple of 16 wide. The values are the same.
     if split:
-        parts.append(sample(map_x[:, :split], map_y[:, :split], True))
+        parts.append(sample(np.ascontiguousarray(map_x[:, :split]), np.ascontiguousarray(map_y[:, :split]), True))
     if split < map_x.shape[1]:
-        parts.append(sample(map_x[:, split:], map_y[:, split:], False))
+        parts.append(sample(np.ascontiguousarray(map_x[:, split:]), np.ascontiguousarray(map_y[:, split:]), False))
     values = parts[0] if len(parts) == 1 else np.concatenate(parts, axis=1)
     return _to_uint8(np.rint(values))
 

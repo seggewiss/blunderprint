@@ -538,7 +538,7 @@ class JsonTest {
         val mark = parseExercise(
             """{"title": "Exercise 4: check the answer booklet", "kind": "other", "answered": false,
                 "mark": {"title": "Exercise 4: check the answer booklet", "task": "From the book: Mate in one",
-                         "text": "Wrong ones come back in your drill.", "right": "Right", "wrong": "Wrong"},
+                         "text": "Wrong ones stay on the page, to redo.", "right": "Right", "wrong": "Wrong"},
                 "buttons": [{"id": "show", "label": "Show the answer"}]}"""
         )
         assertEquals("Right", mark.mark!!.right)
