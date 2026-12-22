@@ -60,6 +60,8 @@ fun PuzzlesScreen(
     onSkip: () -> Unit,
     onNext: () -> Unit,
     onShare: () -> Unit,
+    boardLine: String? = null,
+    onBoardLine: () -> Unit = {},
 ) {
     // No puzzle to play ("none": Lichess sent only puzzles played here; "error": couldn't load them): the setup again,
     // with what happened above it, as the desktop shows it ("Press Start puzzles to try again.").
@@ -115,6 +117,7 @@ fun PuzzlesScreen(
                     interactive = view.state == "play",
                 )
             }
+            boardLine?.let { PegasusLine(line = it, onClick = onBoardLine) }
             Column(
                 Modifier
                     .weight(1f)

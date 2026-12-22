@@ -62,6 +62,8 @@ fun DrillScreen(
     onUndo: () -> Unit,
     onShare: () -> Unit,
     onIncludeAll: (Boolean) -> Unit,
+    boardLine: String? = null,
+    onBoardLine: () -> Unit = {},
 ) {
     val snackbar = remember { SnackbarHostState() }
     var openWrong by remember { mutableStateOf(false) }
@@ -88,7 +90,7 @@ fun DrillScreen(
                     SessionTop(
                         text = view.top,
                         close = view.session,
-                        label = if (view.session) "Leave the session" else "Back to Train",
+                        label = if (view.session) "Leave the session" else "Back",
                         onClose = onLeave,
                     )
                 }
@@ -100,6 +102,7 @@ fun DrillScreen(
                         interactive = !checking,
                     )
                 }
+                boardLine?.let { PegasusLine(line = it, onClick = onBoardLine) }
                 Column(
                     Modifier
                         .weight(1f)

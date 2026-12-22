@@ -70,10 +70,19 @@ def _fake_analysis(monkeypatch: pytest.MonkeyPatch, reports: bool = False) -> li
 
 def test_the_switch_is_on_by_default_and_kept_on_this_phone(con: sqlite3.Connection) -> None:
     settings = json.loads(mobile_analysis.analysis_settings())
-    assert settings == {"enabled": True, "title": "Analyse games while charging", "help": HELP, "status": ""}
+    assert settings == {"enabled": True, "title": "Analyse games while charging", "help": HELP,
+                        "status": "Nothing to analyse."}
     off = json.loads(mobile_analysis.analysis_enable(False))
     assert off["enabled"] is False and db.get("analyse_charging") == "0"
     assert json.loads(mobile_analysis.analysis_settings())["enabled"] is False
+
+
+def test_the_status_says_a_game_waits_for_the_charger(con: sqlite3.Connection, game: int) -> None:
+    assert json.loads(mobile_analysis.analysis_settings())["status"] == "Waits for the charger."  # in its grace too
+    _seen_hours_ago(con, 2)
+    assert json.loads(mobile_analysis.analysis_settings())["status"] == "Waits for the charger."
+    mobile_analysis.analysis_enable(False)
+    assert json.loads(mobile_analysis.analysis_settings())["status"] == ""
 
 
 # ------------------------------------------------------------------ which games wait

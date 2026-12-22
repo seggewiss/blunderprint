@@ -1,5 +1,6 @@
 package com.blunderprint.app
 
+import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -37,6 +39,7 @@ import com.blunderprint.app.ui.GamesScreen
 import com.blunderprint.app.ui.JoinScreen
 import com.blunderprint.app.ui.JoinVariant
 import com.blunderprint.app.ui.PlanScreen
+import com.blunderprint.app.ui.PlayScreen
 import com.blunderprint.app.ui.ProgressColor
 import com.blunderprint.app.ui.PuzzlesScreen
 import com.blunderprint.app.ui.SessionDoneScreen
@@ -44,16 +47,21 @@ import com.blunderprint.app.ui.SyncScreen
 import com.blunderprint.app.ui.TodayScreen
 import com.blunderprint.app.ui.TrainScreen
 import com.blunderprint.app.ui.TypeScreen
+import com.blunderprint.app.ui.openChessCom
 import com.blunderprint.app.ui.openWebsite
 import com.blunderprint.app.ui.sharePgn
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 /** The screens of the phone app. */
-private enum class Screen { JOIN, TYPE, DOWNLOADING, TODAY, SYNC, TRAIN, DRILL, PUZZLES, ENDGAMES, DONE, GAMES, GAME, PLAN }
+private enum class Screen { JOIN, TYPE, DOWNLOADING, TODAY, SYNC, TRAIN, DRILL, PUZZLES, ENDGAMES, DONE, GAMES, GAME, PLAN, PLAY }
+
+/** What the Pegasus follows on the open board screen: its position, the move that led there, and whether the user may move. */
+private data class BoardShown(val fen: String, val last: String, val interactive: Boolean)
 
 /** The message shown when the code scanner can't start. */
 private const val SCANNER_FAILED = "The code scanner didn't start. Type the address and code instead."
@@ -64,6 +72,21 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent { BlunderprintTheme { App() } }
+    }
+
+    /** A tap on the Play notification while the app is open: the Play screen is asked for. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getStringExtra(EXTRA_OPEN) == OPEN_PLAY) playRequests.value++
+    }
+
+    companion object {
+        /** The intent extra that names the screen to open from a notification, and its value for Play. */
+        const val EXTRA_OPEN = "open"
+        const val OPEN_PLAY = "play"
+
+        /** Counts the taps on the Play notification while the app is open; each one opens the Play screen. */
+        val playRequests = MutableStateFlow(0)
     }
 
     /** The whole app: picks the screen and runs the actions behind it. */
@@ -112,10 +135,27 @@ class MainActivity : ComponentActivity() {
         var gameSheet by remember { mutableStateOf<GameActions?>(null) }  // the actions sheet of a long-pressed game
         var game by remember { mutableStateOf<GameView?>(null) }
         var gameProgress by remember { mutableStateOf<String?>(null) }    // the analysis's words while it runs
+        var gameError by remember { mutableStateOf<String?>(null) }       // why Analyse now failed
+        var fromPlan by remember { mutableStateOf(false) }                // the drill or puzzles came from the Plan
         var gameCategories by remember { mutableStateOf<GameCategories?>(null) }
         var gameSaved by remember { mutableStateOf("") }                  // the core's "Saved" after a note
         var plan by remember { mutableStateOf<PlanView?>(null) }
         var analysis by remember { mutableStateOf<AnalysisSettings?>(null) }
+
+        // The Pegasus (the board line and its card), the Lichess sign-in, the Chess.com hand-off and Play.
+        var eboardStatus by remember { mutableStateOf<EboardStatus?>(null) }
+        var eboardSettings by remember { mutableStateOf<EboardSettings?>(null) }
+        var handoff by remember { mutableStateOf<EboardHandoff?>(null) }
+        var lichess by remember { mutableStateOf<LichessSettings?>(null) }
+        var lichessError by remember { mutableStateOf<String?>(null) }
+        var playSetup by remember { mutableStateOf<PlaySetup?>(null) }
+        var playState by remember { mutableStateOf<PlayView?>(null) }
+        var playError by remember { mutableStateOf<String?>(null) }
+        val boardLine = eboardStatus?.takeIf { it.known }?.line  // shown under a board screen once a board was connected
+        val boardTick by Pegasus.changes.collectAsState()
+        val playRequest by playRequests.collectAsState()
+        val seenPlayRequest = remember { playRequests.value }
+        val openPlay = remember { this@MainActivity.intent?.getStringExtra(EXTRA_OPEN) == OPEN_PLAY }
 
         // One sync round. If the backend dropped this phone, show the removed join screen and return false.
         suspend fun syncRound(): Boolean {
@@ -254,6 +294,7 @@ class MainActivity : ComponentActivity() {
         suspend fun openDrill(category: String = "") {
             trainNotice = null
             drillTrain = false
+            fromPlan = false
             drill = Core.drillStart(false, category)
             screen = Screen.DRILL
         }
@@ -285,6 +326,10 @@ class MainActivity : ComponentActivity() {
                 sessionDone = SessionDone(heading = "Session ended", summary = "", logged = message)
                 moreLabel = ""
                 screen = Screen.DONE
+            } else if (fromPlan) {
+                fromPlan = false
+                plan = Core.planScreen()
+                screen = Screen.PLAN
             } else {
                 trainNotice = message
                 screen = Screen.TRAIN
@@ -373,6 +418,7 @@ class MainActivity : ComponentActivity() {
         suspend fun openGame(id: Int) {
             gameSaved = ""
             gameProgress = null
+            gameError = null
             game = Core.gameOpen(id)
             screen = Screen.GAME
         }
@@ -404,10 +450,14 @@ class MainActivity : ComponentActivity() {
         }
 
         // Analyses the open game on the phone now. Its progress words show under the detail until it's done.
+        // When the engine fails, its words stay there instead (until the game is opened again).
         suspend fun analyseGame() {
             gameProgress = "Analysing…"
+            gameError = null
             try {
-                game = Core.gameAnalyse { text -> gameProgress = text }
+                val (view, error) = Core.gameAnalyse { text -> gameProgress = text }
+                game = view
+                gameError = error.ifEmpty { null }
             } finally {
                 gameProgress = null
             }
@@ -431,10 +481,15 @@ class MainActivity : ComponentActivity() {
         }
 
         // A focus button of the Plan: "drill" starts the Drill on that mistake kind, "puzzles" the puzzles on the theme.
+        // Back from either returns to the Plan.
         suspend fun planFocus(action: PlanAction) {
             when (action.kind) {
-                "drill" -> openDrill(action.arg)
+                "drill" -> {
+                    openDrill(action.arg)
+                    fromPlan = true
+                }
                 "puzzles" -> {
+                    fromPlan = true
                     screen = Screen.PUZZLES
                     loadPuzzles(action.arg, "", false)
                 }
@@ -453,12 +508,115 @@ class MainActivity : ComponentActivity() {
             if (on) AnalysisWorker.schedule(this@MainActivity) else AnalysisWorker.cancel(this@MainActivity)
         }
 
+        // The board line under a board screen: the board's settings when it's connected, else connecting to it.
+        fun boardLineTap() {
+            if (eboardStatus?.connected == true) screen = Screen.SYNC else Pegasus.connect(this@MainActivity)
+        }
+
+        // A move the Pegasus's board made is played on the open board screen, as a tap is.
+        fun boardMove(uci: String) {
+            when (screen) {
+                Screen.DRILL -> scope.launch { moveDrill(uci) }
+                Screen.PUZZLES -> scope.launch {
+                    applyPuzzle(Core.puzzlesMove(uci))
+                    answered()
+                }
+                Screen.ENDGAMES -> scope.launch {
+                    endgame = Core.endgamesMove(uci)
+                    answered()
+                }
+                Screen.PLAY -> scope.launch { playState = Core.playMove(uci) }
+                else -> Unit
+            }
+        }
+
+        // The Lichess sign-in: Lichess's own page opens in the browser, and the card polls until it's done.
+        suspend fun connectLichess() {
+            lichessError = null
+            val url = Core.lichessConnect()
+            if (url.isNotEmpty()) openWebsite(this@MainActivity, url)
+            lichess = Core.lichessSettings()
+        }
+
+        // One poll of the sign-in. When it's done, the Play setup is read again: it may now offer games.
+        suspend fun pollLichess(): Boolean {
+            val poll = Core.lichessPoll()
+            lichess = poll.settings
+            lichessError = poll.error.ifEmpty { null }
+            if (poll.done && screen == Screen.PLAY) playSetup = Core.playScreen()
+            return poll.done
+        }
+
+        // A button of the Lichess card: connect (or connect again), stop waiting, or disconnect.
+        suspend fun lichessButton(id: String) {
+            lichessError = null
+            when (id) {
+                "connect", "again" -> connectLichess()
+                "stop" -> lichess = Core.lichessStop()
+                "disconnect" -> lichess = Core.lichessDisconnect()
+            }
+        }
+
+        // A button of the Electronic board card: connect, disconnect, or forget the board.
+        fun boardButton(id: String) {
+            when (id) {
+                "connect" -> Pegasus.connect(this@MainActivity)
+                "disconnect" -> Pegasus.disconnect()
+                "forget" -> {
+                    Pegasus.disconnect()
+                    scope.launch { eboardSettings = Core.eboardForget() }
+                }
+            }
+        }
+
+        // Starts a game from the Play setup. A game that has begun runs in the PlayService, with the screen off.
+        suspend fun startPlay(opponent: String, clock: String, rated: Boolean, friend: String, level: Int, colour: String) {
+            playError = null
+            val view = Core.playStart(opponent, clock, rated, friend, level, colour)
+            playState = view
+            playError = view.error
+            if (view.state == "waiting" || view.state == "playing") PlayService.start(this@MainActivity)
+        }
+
+        // Continues the game still going on, from the Play setup.
+        suspend fun continuePlay() {
+            val view = Core.playResume()
+            playState = view
+            if (view.state == "waiting" || view.state == "playing") PlayService.start(this@MainActivity)
+        }
+
+        // New game, after a finished one: the setup comes back.
+        suspend fun newPlayGame() {
+            playError = null
+            playState = Core.playNew()
+            playSetup = Core.playScreen()
+        }
+
+        // Play on Chess.com: the board is let go and the Chess.com app opens. Train shows the banner until the board is taken back.
+        suspend fun playChessCom() {
+            handoff = Pegasus.release(this@MainActivity)
+            openChessCom(this@MainActivity)
+        }
+
+        // Take the board back: it connects again, and the banner goes.
+        suspend fun takeBoardBack() {
+            Pegasus.takeBack(this@MainActivity)
+            handoff = null
+        }
+
+        // Back from the puzzles' setup: to the Plan when its focus button opened them, else to Train.
+        fun puzzlesBack() {
+            screen = if (fromPlan) Screen.PLAN else Screen.TRAIN
+            fromPlan = false
+        }
+
         // Android back: the same as the top bar's button of the screen.
         fun trainBack() {
             when (screen) {
                 Screen.TRAIN -> screen = Screen.TODAY
+                Screen.PLAY -> screen = Screen.TRAIN
                 Screen.DRILL -> scope.launch { leaveDrill() }
-                Screen.PUZZLES -> if (puzzle == null) screen = Screen.TRAIN else scope.launch { endPuzzles() }
+                Screen.PUZZLES -> if (puzzle == null) puzzlesBack() else scope.launch { endPuzzles() }
                 Screen.ENDGAMES -> if (endgame == null) screen = Screen.TRAIN else scope.launch { leaveEndgame() }
                 Screen.DONE -> backToToday()
                 else -> Unit
@@ -466,9 +624,12 @@ class MainActivity : ComponentActivity() {
         }
 
         LaunchedEffect(Unit) {
+            // The board connects again when the app starts, unless it went to Chess.com (then its banner comes back).
+            if (Pegasus.handedOff(this@MainActivity)) handoff = Core.eboardHandoff(true)
+            Pegasus.autoConnect(this@MainActivity)
             val state = Core.state()
             if (state.connected) {
-                screen = Screen.TODAY
+                screen = if (openPlay) Screen.PLAY else Screen.TODAY
                 if (syncRound()) today = Core.today()  // a round each time the app opens
             } else {
                 joinVariant = when {
@@ -491,11 +652,67 @@ class MainActivity : ComponentActivity() {
                     syncState = Core.syncScreen(false)  // at once, from what's here
                     syncState = Core.syncScreen(true)   // then with the backend's devices and numbers
                     analysis = Core.analysisSettings()
+                    eboardSettings = Core.eboardSettings()
+                    lichess = Core.lichessSettings()
                 }
+                Screen.PLAY -> playSetup = Core.playScreen()
                 Screen.GAMES -> reloadGames()
                 Screen.PLAN -> plan = Core.planScreen()
                 else -> Unit
             }
+        }
+
+        // The Pegasus's line and, on the Settings screen, its card reload when the board changes.
+        LaunchedEffect(boardTick) {
+            eboardStatus = Core.eboardStatus()
+            if (screen == Screen.SYNC) eboardSettings = Core.eboardSettings()
+        }
+
+        // The position of the open board screen goes to the Pegasus: its lights show the move to copy.
+        val shown: BoardShown? = when (screen) {
+            Screen.DRILL -> drill?.board?.let { BoardShown(it.fen, drill?.turn?.last.orEmpty(), it.legal.isNotEmpty()) }
+            Screen.PUZZLES -> puzzle?.board?.let {
+                BoardShown(it.fen, puzzle?.turn?.last.orEmpty(), it.legal.isNotEmpty())
+            }
+            Screen.ENDGAMES -> endgame?.board?.let { BoardShown(it.fen, "", it.legal.isNotEmpty()) }
+            Screen.PLAY -> playState?.board?.let { BoardShown(it.fen, "", it.legal.isNotEmpty()) }
+            else -> null
+        }
+        LaunchedEffect(shown) {
+            val position = shown
+            val answer = Core.eboardPosition(
+                position?.fen.orEmpty(),
+                position?.last.orEmpty(),
+                position?.interactive ?: false,
+            )
+            Pegasus.lights(answer.leds)
+            eboardStatus = Core.eboardStatus()
+        }
+
+        // A move the Pegasus's board makes is played on the open board screen (see boardMove).
+        DisposableEffect(Unit) {
+            Pegasus.onMove = { uci -> boardMove(uci) }
+            onDispose { Pegasus.onMove = null }
+        }
+
+        // The Lichess sign-in is polled every second while the card waits for the browser's approval.
+        LaunchedEffect(lichess?.waiting == true) {
+            if (lichess?.waiting != true) return@LaunchedEffect
+            while (!pollLichess()) delay(1000)
+        }
+
+        // On the Play screen the game's view is read every 300 ms.
+        LaunchedEffect(screen) {
+            if (screen != Screen.PLAY) return@LaunchedEffect
+            while (true) {
+                playState = Core.playView()
+                delay(300)
+            }
+        }
+
+        // A tap on the Play notification while the app is open opens the Play screen.
+        LaunchedEffect(playRequest) {
+            if (playRequest != seenPlayRequest && screen != null) screen = Screen.PLAY
         }
 
         // A drill, puzzle or endgame answer that says "then": the core's next move comes after its delay.
@@ -523,7 +740,7 @@ class MainActivity : ComponentActivity() {
 
         // The screen stays on while a card, puzzle or endgame is shown.
         val keepOn = screen == Screen.DRILL || screen == Screen.PUZZLES || screen == Screen.ENDGAMES ||
-            gameProgress != null
+            gameProgress != null || (screen == Screen.PLAY && playState?.state == "playing")
         DisposableEffect(keepOn) {
             if (keepOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             onDispose { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
@@ -533,6 +750,7 @@ class MainActivity : ComponentActivity() {
             val observer = LifecycleEventObserver { _, event ->
                 if (event == Lifecycle.Event.ON_RESUME) {
                     scope.launch { resume() }
+                    scope.launch { if (lichess?.waiting == true) pollLichess() }
                 }
             }
             lifecycle.addObserver(observer)
@@ -579,6 +797,11 @@ class MainActivity : ComponentActivity() {
                     onRemove = { removing = it },
                     onStop = { confirmStop = true },
                     onAnalysis = { on -> scope.launch { setAnalysis(on) } },
+                    eboard = eboardSettings,
+                    lichess = lichess,
+                    lichessError = lichessError,
+                    onBoard = { id -> boardButton(id) },
+                    onLichess = { id -> scope.launch { lichessButton(id) } },
                 )
                 Screen.TRAIN -> TrainScreen(
                     menu = trainMenu,
@@ -586,6 +809,9 @@ class MainActivity : ComponentActivity() {
                     onDrill = { scope.launch { openDrill() } },
                     onPuzzles = { openPuzzleSetup() },
                     onEndgames = { openEndgames() },
+                    handoff = handoff,
+                    onPlay = { screen = Screen.PLAY },
+                    onTakeBack = { scope.launch { takeBoardBack() } },
                     onToday = { screen = Screen.TODAY },
                     onGames = { screen = Screen.GAMES },
                     onPlan = { screen = Screen.PLAN },
@@ -611,12 +837,14 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     onIncludeAll = { on -> scope.launch { drill = Core.drillIncludeAll(on) } },
+                    boardLine = boardLine,
+                    onBoardLine = { boardLineTap() },
                 )
                 Screen.PUZZLES -> PuzzlesScreen(
                     setup = puzzleSetup,
                     loading = puzzleLoading,
                     view = puzzle,
-                    onBack = { screen = Screen.TRAIN },
+                    onBack = { puzzlesBack() },
                     onStart = { theme, difficulty -> scope.launch { loadPuzzles(theme, difficulty, false) } },
                     onEnd = { scope.launch { endPuzzles() } },
                     onMove = { uci -> scope.launch { applyPuzzle(Core.puzzlesMove(uci)); answered() } },
@@ -624,6 +852,8 @@ class MainActivity : ComponentActivity() {
                     onShow = { which -> scope.launch { puzzle = Core.puzzlesShow(which) } },
                     onSkip = { scope.launch { applyPuzzle(Core.puzzlesSkip()); answered() } },
                     onNext = { scope.launch { applyPuzzle(Core.puzzlesNext()); answered() } },
+                    boardLine = boardLine,
+                    onBoardLine = { boardLineTap() },
                     onShare = {
                         scope.launch {
                             val pgn = Core.puzzlesPgn()
@@ -650,6 +880,8 @@ class MainActivity : ComponentActivity() {
                     onGiveUp = { scope.launch { endgame = Core.endgamesGiveup(); answered() } },
                     onAgain = { scope.launch { endgame = Core.endgamesAgain(); answered() } },
                     onNext = { scope.launch { endgame = Core.endgamesNext(); answered() } },
+                    boardLine = boardLine,
+                    onBoardLine = { boardLineTap() },
                 )
                 Screen.GAMES -> GamesScreen(
                     list = gamesList,
@@ -683,6 +915,7 @@ class MainActivity : ComponentActivity() {
                 Screen.GAME -> GameScreen(
                     view = game,
                     progress = gameProgress,
+                    error = gameError,
                     categories = gameCategories,
                     saved = gameSaved,
                     onBack = {
@@ -717,6 +950,26 @@ class MainActivity : ComponentActivity() {
                     onTrain = { screen = Screen.TRAIN },
                     onGames = { screen = Screen.GAMES },
                 )
+                Screen.PLAY -> PlayScreen(
+                    setup = playSetup,
+                    view = playState,
+                    error = playError,
+                    boardLine = boardLine,
+                    onBack = { screen = Screen.TRAIN },
+                    onStart = { opponent, clock, rated, friend, level, colour ->
+                        scope.launch { startPlay(opponent, clock, rated, friend, level, colour) }
+                    },
+                    onContinue = { scope.launch { continuePlay() } },
+                    onConnectLichess = { scope.launch { connectLichess() } },
+                    onStopLooking = { scope.launch { playState = Core.playStop() } },
+                    onMove = { uci -> scope.launch { playState = Core.playMove(uci) } },
+                    onAction = { id -> scope.launch { playState = Core.playAction(id) } },
+                    onOffer = { kind, accept -> scope.launch { playState = Core.playOffer(kind, accept) } },
+                    onOpenGame = { id -> scope.launch { openGame(id) } },
+                    onNewGame = { scope.launch { newPlayGame() } },
+                    onChessCom = { scope.launch { playChessCom() } },
+                    onBoardLine = { boardLineTap() },
+                )
                 Screen.DONE -> sessionDone?.let { finished ->
                     SessionDoneScreen(
                         done = finished,
@@ -744,7 +997,7 @@ class MainActivity : ComponentActivity() {
 
             BackHandler(
                 enabled = screen == Screen.TRAIN || screen == Screen.DRILL || screen == Screen.PUZZLES ||
-                    screen == Screen.ENDGAMES || screen == Screen.DONE,
+                    screen == Screen.ENDGAMES || screen == Screen.DONE || screen == Screen.PLAY,
             ) {
                 trainBack()
             }
