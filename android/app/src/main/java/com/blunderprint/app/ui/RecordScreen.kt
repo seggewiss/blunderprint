@@ -171,7 +171,7 @@ private fun NoBoardBody(noBoard: NoBoard, onConnect: () -> Unit, onBack: () -> U
     Card {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(noBoard.title, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = TextColor)
-            Text(noBoard.text, fontSize = 14.sp, color = Text2Color)
+            if (noBoard.text.isNotEmpty()) Text(noBoard.text, fontSize = 14.sp, color = Text2Color)
             noBoard.buttons.forEach { button ->
                 if (button.id == "connect") {
                     PrimaryButton(text = button.label, onClick = onConnect)
