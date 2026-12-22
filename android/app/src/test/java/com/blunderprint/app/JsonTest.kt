@@ -390,6 +390,198 @@ class JsonTest {
     }
 
     @Test
+    fun booksScreenWithRedoAndBooks() {
+        val books = parseBooks(
+            """{"title": "Books", "scan": "Scan a page", "empty": null,
+                "redo": {"title": "2 exercises to redo", "text": "The ones you missed, due today", "button": "Redo"},
+                "books": [{"uid": "b1", "name": "Chess Puzzles", "line1": "14 pages",
+                           "line2": "12 exercises · 10 solved · 2 to redo"}]}"""
+        )
+        assertNull(books.problem)
+        assertNull(books.empty)
+        assertEquals("Redo", books.redo!!.button)
+        assertEquals(BookRow("b1", "Chess Puzzles", "14 pages", "12 exercises · 10 solved · 2 to redo"), books.books[0])
+
+        val empty = parseBooks(
+            """{"title": "Books", "scan": "Scan a page",
+                "empty": {"title": "No books yet", "text": "Photograph a page of any book with diagrams.", "button": "Scan a page"},
+                "redo": null, "books": []}"""
+        )
+        assertEquals("Scan a page", empty.empty!!.button)
+        assertNull(empty.redo)
+        assertTrue(empty.books.isEmpty())
+    }
+
+    @Test
+    fun openBookGivesPagesMenuAndDeleteWords() {
+        val book = parseBook(
+            """{"uid": "b1", "name": "Chess Puzzles",
+                "pages": [{"uid": "p14", "title": "Page 14", "line": "12 exercises · 10 solved · 2 to redo"}],
+                "menu": [{"id": "rename", "label": "Rename book"}, {"id": "delete", "label": "Delete book"}],
+                "delete": {"title": "Delete Chess Puzzles?", "text": "Its pages and exercises are deleted on all your devices.",
+                           "confirm": "Delete", "cancel": "Keep it"}}"""
+        )
+        assertEquals("p14", book.pages[0].uid)
+        assertEquals(listOf("rename", "delete"), book.menu.map { it.id })
+        assertEquals("Keep it", book.delete!!.cancel)
+        assertNull(parseBook("""{"error": "error", "text": "Gone."}""").pages.firstOrNull())
+    }
+
+    @Test
+    fun readPageWithDiagramsAndForm() {
+        val scan = parseScanView(
+            """{"state": "read", "title": "3 diagrams found", "text": "2 read. 1 to check: 7.",
+                "diagrams": [{"n": 1, "board": {"svg": "<svg/>", "fen": "8/8/8/8/8/8/8/8 w - - 0 1", "flip": false, "legal": [], "promotion": "queen"},
+                              "status": "read", "turn": "white"},
+                             {"n": 2, "board": null, "status": "check", "turn": "black"}],
+                "turn_line": "White on 1, Black on 1", "books": [{"uid": "b1", "name": "Chess Puzzles"}], "book_uid": "b1",
+                "new_book": "", "page": 14, "task": "find",
+                "tasks": [{"id": "find", "title": "Find the move", "text": "We check your answer with Stockfish."}],
+                "task_text": "", "error": null, "primary": {"id": "check", "label": "Check 1 diagram"},
+                "retake": "Retake", "problem": ""}"""
+        )
+        assertNull(scan.failure)
+        assertEquals("read", scan.diagrams[0].status)
+        assertEquals("<svg/>", scan.diagrams[0].board!!.svg)
+        assertNull(scan.diagrams[1].board)
+        assertEquals(14, scan.page)
+        assertEquals("b1", scan.bookUid)
+        assertNull(scan.error)
+        assertEquals(Choice("check", "Check 1 diagram"), scan.primary)
+        assertEquals("", scan.problem)
+    }
+
+    @Test
+    fun blurryAndNoDiagramErrorsHaveButtons() {
+        val blurry = parseScanView(
+            """{"state": "blurry", "title": "2 diagrams found, 1 too blurry to read", "text": "", "diagrams": [],
+                "error": {"title": "1 diagram found, 1 too blurry to read", "text": "Retake the photo, or check those squares by hand.",
+                          "buttons": [{"id": "retake", "label": "Retake"}, {"id": "check", "label": "Check by hand"}]},
+                "problem": ""}"""
+        )
+        assertEquals(Choice("check", "Check by hand"), blurry.error!!.buttons[1])
+
+        val none = parseScanView(
+            """{"state": "none", "title": "Scan a page", "diagrams": [],
+                "error": {"title": "No diagrams on this photo", "text": "Hold the phone flat over the page.",
+                          "buttons": [{"id": "retake", "label": "Retake"}, {"id": "cancel", "label": "Cancel"}]}}"""
+        )
+        assertTrue(none.diagrams.isEmpty())
+        assertEquals("cancel", none.error!!.buttons[1].id)
+
+        assertEquals(Problem("error", "Gone."), parseScanView("""{"error": "error", "text": "Gone."}""").failure)
+    }
+
+    @Test
+    fun diagramCheckWithPaletteTurnsAndNext() {
+        val fix = parseFix(
+            """{"n": 7, "title": "Diagram 7 of 12", "sub": "1 square to check",
+                "board": {"svg": "<svg/>", "fen": "8/8/8/8/8/8/8/8 w - - 0 1", "flip": false, "legal": [], "promotion": "queen"},
+                "square": "e5", "text": "e5: we read a black bishop, 62 % sure.",
+                "ask": "Tap the piece that stands there in the book.",
+                "pieces": [{"id": "P", "label": "White pawn"}, {"id": ".", "label": "Empty square"}],
+                "turn": "white", "turns": [{"id": "white", "label": "White to move"}, {"id": "black", "label": "Black to move"}],
+                "problem": null, "leave": "Leave it out", "next": {"id": "diagram", "label": "Next diagram"}}"""
+        )
+        assertEquals(7, fix.n)
+        assertEquals("e5", fix.square)
+        assertTrue(fix.board != null)
+        assertEquals(Choice(".", "Empty square"), fix.pieces[1])
+        assertEquals("black", fix.turns[1].id)
+        assertNull(fix.problem)
+        assertEquals(Choice("diagram", "Next diagram"), fix.next)
+
+        val impossible = parseFix(
+            """{"n": 9, "title": "Diagram 9", "problem": {"title": "Diagram 9 can't be right: White has two kings",
+                "text": "Check the marked squares."}, "pieces": [], "turns": [], "next": {"id": "done", "label": "Done"}}"""
+        )
+        assertEquals("Diagram 9 can't be right: White has two kings", impossible.problem!!.title)
+    }
+
+    @Test
+    fun savedPageAndReplaceDialog() {
+        val exists = parseSave(
+            """{"saved": false, "exists": {"title": "Page 14 is already in Chess Puzzles",
+                "text": "Scanning it again replaces the positions. Your answers stay.", "replace": "Replace", "cancel": "Cancel"},
+                "problem": ""}"""
+        )
+        assertFalse(exists.saved)
+        assertEquals("Replace", exists.exists!!.replace)
+
+        val saved = parseSave(
+            """{"saved": true, "exists": null, "title": "Page 14 saved: 12 exercises",
+                "text": "The photo is deleted from this phone.", "page_uid": "p14",
+                "buttons": [{"id": "solve", "label": "Solve exercise 1"}, {"id": "later", "label": "Later"}], "problem": ""}"""
+        )
+        assertNull(saved.exists)
+        assertEquals("p14", saved.pageUid)
+        assertEquals(Choice("later", "Later"), saved.buttons[1])
+    }
+
+    @Test
+    fun exerciseVerdictLineAndPageDone() {
+        val solved = parseExercise(
+            """{"title": "Exercise 1 of 12", "sub": "Chess Puzzles · page 14", "board": null,
+                "prompt": "White to move.", "hint": "Make your move on the screen. One try.", "answered": true, "kind": "find",
+                "result": {"kind": "solved", "title": "Solved", "spans": [["", "Qxf7# is the move."]],
+                           "book": "From the book: mate in one", "grade": "Good"},
+                "mark": null, "line": {"labels": ["1. Qxf7#"], "pos": 1},
+                "buttons": [{"id": "next", "label": "Next exercise"}], "done": null, "page_uid": "p14", "book_uid": "b1"}"""
+        )
+        assertEquals("solved", solved.result!!.kind)
+        assertEquals(listOf("" to "Qxf7# is the move."), solved.result!!.spans)
+        assertEquals(listOf("" to "Good"), solved.result!!.grade)
+        assertEquals(1, solved.line!!.pos)
+        assertEquals(Choice("next", "Next exercise"), solved.buttons[0])
+        assertNull(solved.done)
+
+        val mark = parseExercise(
+            """{"title": "Exercise 4: check the answer booklet", "kind": "other", "answered": false,
+                "mark": {"title": "Exercise 4: check the answer booklet", "task": "From the book: Mate in one",
+                         "text": "Wrong ones stay on the page, to redo.", "right": "Right", "wrong": "Wrong"},
+                "buttons": [{"id": "show", "label": "Show the answer"}]}"""
+        )
+        assertEquals("Right", mark.mark!!.right)
+        assertEquals("other", mark.kind)
+
+        val done = parseExercise(
+            """{"title": "Position 12 of 12", "answered": true, "kind": "positions", "buttons": [],
+                "done": {"title": "Page 14 done: 10 of 12 solved", "text": "The 2 you missed come back in your drill.",
+                         "next_page": 15, "buttons": [{"id": "scan", "label": "Scan page 15"}, {"id": "books", "label": "Back to Books"}]},
+                "page_uid": "p14", "book_uid": "b1"}"""
+        )
+        assertEquals(15, done.done!!.nextPage)
+        assertEquals(Choice("scan", "Scan page 15"), done.done!!.buttons[0])
+
+        val lastPage = parseExercise(
+            """{"title": "Done", "done": {"title": "Page 14 done", "text": "", "next_page": null,
+                "buttons": [{"id": "books", "label": "Back to Books"}]}}"""
+        )
+        assertNull(lastPage.done!!.nextPage)
+
+        val illegal = parseExercise(
+            """{"title": "Exercise 1 of 2", "board": {"svg": "<svg/>", "fen": "8/8/8/8/8/8/8/8 w - - 0 1", "flip": false,
+                "legal": [], "promotion": "queen"}, "error": "That move isn't legal here."}"""
+        )
+        assertEquals("Exercise 1 of 2", illegal.title)
+        assertEquals("That move isn't legal here.", illegal.failure!!.text)
+
+        val failed = parseExercise("""{"error": "error", "text": "Something went wrong: no page."}""")
+        assertEquals("", failed.title)
+        assertEquals("Something went wrong: no page.", failed.failure!!.text)
+    }
+
+    @Test
+    fun planShowsBooksLine() {
+        val plan = parsePlan(
+            """{"title": "Plan", "sub": "", "focus": null, "days": [], "footer": "", "toast": "",
+                "books_line": "Next in your books: Chess Puzzles, page 15."}"""
+        )
+        assertEquals("Next in your books: Chess Puzzles, page 15.", plan.booksLine)
+        assertEquals("", parsePlan("""{"title": "Plan", "days": []}""").booksLine)
+    }
+
+    @Test
     fun eboardSessionAndFeedAnswers() {
         val session = parseEboardSession(
             """{"service": "6e400001-b5a3-f393-e0a9-e50e24dcca9e", "rx": "6e400002-b5a3-f393-e0a9-e50e24dcca9e",
@@ -504,5 +696,88 @@ class JsonTest {
         val view = parsePlayView("""{"error": "not_signed_in", "text": "Connect Lichess first."}""")
         assertEquals("Connect Lichess first.", view.error)
         assertEquals("", view.state)
+    }
+
+    @Test
+    fun setupViewWithStepsCurrentAndWrongSquare() {
+        val setup = parseSetup(
+            """{"title": "Set up exercise 1", "sub": "Chess Puzzles · page 14",
+                "steps": [{"text": "Board cleared", "done": true, "current": false},
+                          {"text": "Kings e1, e8", "done": false, "current": true}],
+                "current": {"title": "Kings on e1 and e8", "text": "Step 2 of 4. Put them on the lit squares; the next step starts by itself."},
+                "wrong": {"title": "Something stands on e4, which stays empty", "text": "Take it off; e4 is lit. The setup goes on by itself."},
+                "note": "The Pegasus feels where pieces stand, not which ones.",
+                "buttons": [{"id": "all", "label": "Light all squares"}, {"id": "screen", "label": "Solve on screen"}],
+                "done": null, "leds": "0b0c", "no_board": null}"""
+        )
+        assertNull(setup.problem)
+        assertEquals(listOf(true, false), setup.steps.map { it.done })
+        assertTrue(setup.steps[1].current)
+        assertEquals("Kings on e1 and e8", setup.current!!.title)
+        assertEquals("Something stands on e4, which stays empty", setup.wrong!!.title)
+        assertEquals(Choice("screen", "Solve on screen"), setup.buttons[1])
+        assertNull(setup.done)
+        assertNull(setup.noBoard)
+        assertEquals("0b0c", setup.leds)
+    }
+
+    @Test
+    fun setupNoBoardAndFailedCall() {
+        val noBoard = parseSetup(
+            """{"title": "Set up exercise 1", "steps": [], "no_board": {"title": "The Pegasus isn't connected",
+                "text": "Turn it on, or set the position up by hand from the screen.",
+                "buttons": [{"id": "connect", "label": "Connect"}, {"id": "screen", "label": "Set up by hand"}]}}"""
+        )
+        assertEquals("Set up by hand", noBoard.noBoard!!.buttons[1].label)
+        assertNull(noBoard.problem)
+
+        val failed = parseSetup("""{"error": "error", "text": "Something went wrong: no exercise."}""")
+        assertEquals(Problem("error", "Something went wrong: no exercise."), failed.problem)
+        assertTrue(failed.steps.isEmpty())
+    }
+
+    @Test
+    fun recordStartAndRecordingViews() {
+        val start = parseRecordStart(
+            """{"title": "Record a game", "sides": [{"id": "white", "label": "White"}, {"id": "black", "label": "Black"}],
+                "side": "white", "opponent": "", "waiting": "Set up the start position on the board.",
+                "start": {"label": "Waiting for the start position…", "enabled": false}, "leds": "0d02", "no_board": null}"""
+        )
+        assertEquals(Choice("black", "Black"), start.sides[1])
+        assertFalse(start.start.enabled)
+        assertEquals("0d02", start.leds)
+        assertNull(start.noBoard)
+
+        val view = parseRecord(
+            """{"board": {"svg": "<svg/>", "fen": "8/8/8/8/8/8/8/8 w - - 0 1", "flip": false, "legal": ["e2e4"], "promotion": "queen"},
+                "moves": ["1. e4", "e5"], "status": "White to move.",
+                "buttons": [{"id": "takeback", "label": "Take back", "enabled": true}, {"id": "end", "label": "End the game", "enabled": true}],
+                "leds": ""}"""
+        )
+        assertEquals(listOf("1. e4", "e5"), view.moves)
+        assertEquals("takeback", view.buttons[0].id)
+        assertEquals(listOf("e2e4"), view.board!!.legal)
+        assertNull(view.problem)
+    }
+
+    @Test
+    fun recordEndChoicesAndSavedCard() {
+        val end = parseRecordEnd(
+            """{"title": "How did it end?", "results": [{"id": "1-0", "label": "1-0"}, {"id": "1/2-1/2", "label": "½-½"},
+                {"id": "0-1", "label": "0-1"}, {"id": "*", "label": "Unfinished"}], "save": "Save the game", "keep": "Keep recording"}"""
+        )
+        assertEquals("*", end.results[3].id)
+        assertEquals("Keep recording", end.keep)
+
+        val saved = parseRecordSaved(
+            """{"title": "Saved: you – opponent, 1-0", "text": "It's in the Games tab now and gets analysed there.",
+                "game_id": 42, "buttons": [{"id": "open", "label": "Open the game"}, {"id": "train", "label": "Back to Train"}]}"""
+        )
+        assertEquals(42, saved.gameId)
+        assertEquals("train", saved.buttons[1].id)
+
+        val failed = parseRecordSaved("""{"error": "error", "text": "Gone."}""")
+        assertNull(failed.gameId)
+        assertEquals(Problem("error", "Gone."), failed.problem)
     }
 }

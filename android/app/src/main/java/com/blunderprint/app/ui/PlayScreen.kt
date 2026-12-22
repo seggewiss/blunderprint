@@ -1,6 +1,7 @@
 package com.blunderprint.app.ui
 
 import android.content.Context
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,6 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -28,11 +30,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.blunderprint.app.PlaySetup
 import com.blunderprint.app.PlayView
+import com.blunderprint.app.R
 
 /**
  * Train › Play: the setup ([setup] is null while it loads), the wait for an opponent, the game and the result. The
@@ -57,6 +62,7 @@ fun PlayScreen(
     onNewGame: () -> Unit,
     onChessCom: () -> Unit,
     onBoardLine: () -> Unit,
+    onRecord: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         Column(
@@ -81,6 +87,7 @@ fun PlayScreen(
                         onContinue = onContinue,
                         onConnectLichess = onConnectLichess,
                         onChessCom = onChessCom,
+                        onRecord = onRecord,
                     )
                 }
             } else if (current.state == "waiting") {
@@ -115,6 +122,7 @@ private fun PlaySetupBody(
     onContinue: () -> Unit,
     onConnectLichess: () -> Unit,
     onChessCom: () -> Unit,
+    onRecord: () -> Unit,
 ) {
     var opponent by remember { mutableStateOf("seek") }
     var clock by remember(setup.defaultClock) { mutableStateOf(setup.defaultClock) }
@@ -236,6 +244,17 @@ private fun PlaySetupBody(
             Text(setup.chessCom.title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = TextColor)
             Text(setup.chessCom.text, fontSize = 13.sp, color = Text2Color)
             SecondaryButton(text = setup.chessCom.button, onClick = onChessCom)
+        }
+    }
+
+    // The row to record a game played over the board: it opens the recording screen.
+    Card(modifier = Modifier.clickable(role = Role.Button, onClick = onRecord)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text("Record a game on the board", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = TextColor)
+                Text("A game over the board on the Pegasus; it goes to Games.", fontSize = 13.sp, color = Text2Color)
+            }
+            Icon(painter = painterResource(R.drawable.ic_chevron_right), contentDescription = null, tint = Text2Color)
         }
     }
 }

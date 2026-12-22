@@ -55,6 +55,19 @@ def mirror(src: Path, dst: Path) -> int:
     return changed
 
 
+def copy_model(work: Path) -> None:
+    """Copy the trained diagram model (models/, never committed) into the work copy's app assets, for the scan."""
+    models = ROOT / "models"
+    source = next((p for p in (models / "diagrams-stappen.npz", models / "diagrams.npz") if p.is_file()), None)
+    if source is None:
+        print("Warning: no models/diagrams-stappen.npz or models/diagrams.npz: the app's scan won't find diagrams.")
+        return
+    out = work / "android" / "app" / "src" / "main" / "assets" / "diagrams.npz"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source, out)
+    print(f"Model: {source.name}")
+
+
 def java_home() -> Path:
     for candidate in (os.environ.get("JAVA_HOME"), TOOLS / "android-studio" / "jbr"):
         if candidate and (Path(candidate) / "bin").exists():
@@ -94,6 +107,8 @@ def main() -> int:
     # tools/ too: the app's build runs tools/fetch_stockfish.py.
     changed = sum(mirror(ROOT / part, work / part) for part in ("android", "src", "tools"))
     print(f"Work copy: {work} ({changed} file(s) changed)")
+    # After the mirror, which would delete the model it doesn't know.
+    copy_model(work)
 
     sdk = android_home()
     # A .properties file escapes ':' (C\:/Users/...), and its one line ends in \n alone, as lint wants.

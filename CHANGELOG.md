@@ -9,6 +9,7 @@ All notable changes to Blunderprint are listed here. The format follows
 ### Added
 
 - Phone: the DGT Pegasus over Bluetooth, Lichess sign-in and real Lichess games in Train › Play, and handing the board to the Chess.com app.
+- Phone: set up a book exercise on the Pegasus step by step with its lights, and record a game played over the board on the Pegasus (Train › Play), saved to Games.
 - Games, Plan and analysis on your phone: your games with their board, graph, mistakes and notes; this week's plan
   to tick off; and games analysed while the phone charges.
 - Blunderprint on your phone, first version (`android/`): add the phone once by scanning a code from the desktop, and
@@ -56,6 +57,8 @@ All notable changes to Blunderprint are listed here. The format follows
   minutes. The card shows whether you're up to date, the day's share of the free limit, your devices and a copy of
   your library kept there once a day (the last 14), which *Download a copy…* saves among your backups. *Stop
   syncing on this PC…* asks first; your games stay here and the backend keeps what it has.
+- Phone: Books — photograph a page of an exercise book, check the diagrams it read, and solve them; missed exercises
+  come back in the Drill.
 - Phone: Progress with the PC's charts, the coach's weekly review to read, and a home-screen card with today's drill and tasks.
 
 ### Changed

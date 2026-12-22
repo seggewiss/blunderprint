@@ -37,6 +37,7 @@ fun TrainScreen(
     onDrill: () -> Unit,
     onPuzzles: () -> Unit,
     onEndgames: () -> Unit,
+    onBooks: () -> Unit,
     onToday: () -> Unit,
     onGames: () -> Unit,
     onPlan: () -> Unit,
@@ -73,6 +74,11 @@ fun TrainScreen(
                     title = "Play",
                     line = "Real games on Lichess, on the screen or the Pegasus.",
                     onClick = onPlay,
+                )
+                PlaceRow(
+                    title = "Books",
+                    line = "Photograph pages of your exercise books; solve them here.",
+                    onClick = onBooks,
                 )
                 if (menu.waitingLine.isNotEmpty()) {
                     Text(menu.waitingLine, fontSize = 13.sp, color = Text2Color)

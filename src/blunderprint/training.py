@@ -12,12 +12,14 @@ import sqlite3
 import chess
 import chess.engine
 
-from . import analysis, db, export, human, puzzles, scope, srs, stats
+from . import analysis, books, db, export, human, puzzles, scope, srs, stats
 
 TRAIN_TITLE = "Train 10 min"
 TRAIN_CARDS = 8     # a Train 10 min session: up to this many drill cards…
 TRAIN_PUZZLES = 5   # …then this many puzzles on this week's theme
 PUZZLE_FILTER = "Missed Lichess puzzles"  # the Drill's category filter for missed puzzles
+BOOK_FILTER = "book"                      # the Drill's category for exercises from your books (books.py)
+BOOK_SOURCE = "From your book"            # a book's exercise as the drill card shows it (no Lichess puzzle)
 NO_MOVES = "No moves yet"
 MAX_PLIES = 10  # the most of a line the solution shows and plays through
 
@@ -164,9 +166,9 @@ def due_cards(con: sqlite3.Connection, level: int | None, *, all_cards: bool = F
     solutions (None: no Maia, Stockfish's first choice). Cards set aside for it are left out. A game card without a
     solution for this level is left out too, unless waiting_ok (the desktop works its solution out when it's shown;
     the phone can't, so such a card waits for the PC). category: None for all cards, PUZZLE_FILTER for the missed
-    puzzles only, or one category of game cards."""
+    Lichess puzzles only, BOOK_FILTER for the exercises from your books only, or one category of game cards."""
     cards: list[dict] = []
-    if category != PUZZLE_FILTER:
+    if category not in (PUZZLE_FILTER, BOOK_FILTER):
         cond, params = scope.where(con)  # cards of games that don't count are paused
         q = f"""SELECT d.*, m.fen_before, m.san, m.uci, m.best_uci, m.best_san, m.best_line, m.reply_line,
                       m.eval_before, m.eval_after, m.judgement, COALESCE(m.user_category, m.category) AS cat,
@@ -192,8 +194,11 @@ def due_cards(con: sqlite3.Connection, level: int | None, *, all_cards: bool = F
             d = dict(r)
             d["kind"], d["key"] = "game", ("game", r["game_id"], r["ply"])
             cards.append(d)
-    if category in (None, PUZZLE_FILTER):
+    if category in (None, PUZZLE_FILTER, BOOK_FILTER):
         for r in puzzles.due_cards(con, all_cards):
+            from_book = books.is_book_card(r["puzzle_id"])
+            if (category == BOOK_FILTER) != from_book and category is not None:
+                continue  # a Lichess puzzle under BOOK_FILTER, or a book's exercise under PUZZLE_FILTER
             d = dict(r)
             d["kind"], d["key"] = "puzzle", ("puzzle", r["puzzle_id"])
             cards.append(d)
@@ -312,6 +317,8 @@ def category_parts(card: dict, outcome: str, tried: list[chess.Move]) -> tuple[s
     if card["kind"] == "puzzle":
         n = (card["attempts"] or 0) + 1
         seen = "first time in the Drill" if n == 1 else f"{n} times in the Drill"
+        if books.is_book_card(card.get("puzzle_id") or ""):  # a book's exercise: its source, not a Lichess puzzle
+            return BOOK_SOURCE, seen, []
         rating = f"Puzzle rating {card['rating']}" if card["rating"] else ""
         return puzzles.category(card["themes"]), " · ".join(x for x in (rating, seen) if x), []
     opp = card["opponent"] or f"{card['white']} – {card['black']}"
@@ -387,8 +394,12 @@ def pgn(con: sqlite3.Connection, card: dict, start: chess.Board | None, tried: l
         return "", ""
     line, reason, at = sol
     if card["kind"] == "puzzle":
-        return (export.puzzle_pgn(start, tried, outcome, card["puzzle_id"], card["url"], card["rating"],
-                                  puzzles.category(card["themes"]), solution=line, solution_at=at, solution_text=reason),
-                export.puzzle_file_name(card["puzzle_id"]))
+        pid = card["puzzle_id"]
+        from_book = books.is_book_card(pid)  # a book's exercise: named by its book, not as a Lichess puzzle
+        event = f"{BOOK_SOURCE}: {books.card_source(con, pid)}".removesuffix(": ") if from_book else ""
+        category = "" if from_book else puzzles.category(card["themes"])
+        return (export.puzzle_pgn(start, tried, outcome, pid, card["url"], card["rating"], category, solution=line,
+                                  solution_at=at, solution_text=reason, event=event),
+                export.puzzle_file_name(pid, event))
     return (export.game_card_pgn(con, card["game_id"], card["ply"], tried, outcome, try_text, line, reason),
             export.game_card_file_name(con, card["game_id"], card["ply"]))

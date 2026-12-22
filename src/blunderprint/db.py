@@ -280,6 +280,35 @@ CREATE TABLE IF NOT EXISTS drill_reviews (
     prev       TEXT
 );
 CREATE INDEX IF NOT EXISTS drill_reviews_at ON drill_reviews(at);
+-- Exercise books (books.py): a book's pages and their exercises. Rows point at each other by uid, not by row id.
+CREATE TABLE IF NOT EXISTS books (
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    uid     TEXT UNIQUE NOT NULL,
+    name    TEXT NOT NULL,
+    created TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS book_pages (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    uid       TEXT UNIQUE NOT NULL,
+    book_uid  TEXT NOT NULL,
+    number    INTEGER NOT NULL,
+    task      TEXT NOT NULL DEFAULT 'find',   -- 'find' | 'other' | 'positions'
+    task_text TEXT,
+    saved     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS book_pages_book ON book_pages(book_uid, number);
+CREATE TABLE IF NOT EXISTS book_exercises (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    uid      TEXT UNIQUE NOT NULL,
+    page_uid TEXT NOT NULL,
+    number   INTEGER NOT NULL,
+    fen      TEXT NOT NULL,
+    solution TEXT NOT NULL DEFAULT '',       -- uci, '' until judged
+    status   TEXT NOT NULL DEFAULT 'open',   -- open, solved, missed, sound, right, wrong, skipped
+    answered TEXT,
+    tried    TEXT
+);
+CREATE INDEX IF NOT EXISTS book_exercises_page ON book_exercises(page_uid, number);
 """
 
 # Columns added after a table was first released: (table, column, type). _migrate adds the ones a database lacks.
