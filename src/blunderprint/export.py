@@ -279,14 +279,16 @@ def game_card_pgn(con: sqlite3.Connection, game_id: int, ply: int, tried: list[c
 
 def puzzle_pgn(start: chess.Board, tried: list[chess.Move], outcome: str, puzzle_id: str, url: str | None = None,
                rating: int | None = None, category: str = "", today: dt.date | None = None,
-               solution: list[chess.Move] | None = None, solution_at: int = 0, solution_text: str = "") -> str:
+               solution: list[chess.Move] | None = None, solution_at: int = 0, solution_text: str = "",
+               event: str = "") -> str:
     """A Lichess puzzle, opening where you play from (after the opponent's first move): the moves you made, the last
     of them the wrong one when you missed it, and the theme and rating as the comment before them. outcome: 'solved',
     'missed' or 'skipped'. After a miss, `solution` is the puzzle's line from the position after `solution_at` of
-    your moves (where you went wrong), as a variation with `solution_text`."""
+    your moves (where you went wrong), as a variation with `solution_text`. event: the Event header for a puzzle that
+    isn't from Lichess (an exercise from your book); '' for 'Lichess puzzle <id>'."""
     bits = [f"{category}." if category else "", f"Puzzle rating {rating}." if rating else "",
             TRIED["skipped"] if outcome == "skipped" and not tried else ""]
-    headers = {"Event": f"Lichess puzzle {puzzle_id}", "Site": url or "",
+    headers = {"Event": event or f"Lichess puzzle {puzzle_id}", "Site": url or "",
                "Date": (today or dt.date.today()).strftime("%Y.%m.%d"), "Result": "*"}
     return position_pgn(start, tried, headers, " ".join(b for b in bits if b),
                         TRIED.get(outcome, TRIED["missed"]) if tried else "",
@@ -303,8 +305,10 @@ def game_card_file_name(con: sqlite3.Connection, game_id: int, ply: int) -> str:
     return (name or "Blunderprint drill") + ".pgn"
 
 
-def puzzle_file_name(puzzle_id: str) -> str:
-    """'Lichess puzzle 00sHx.pgn'."""
+def puzzle_file_name(puzzle_id: str, event: str = "") -> str:
+    """'Lichess puzzle 00sHx.pgn', or the event's name for a puzzle that isn't from Lichess (puzzle_pgn)."""
+    if event:
+        return (_clean_name(event) or "Blunderprint drill") + ".pgn"
     return (_clean_name(f"Lichess puzzle {puzzle_id}") or "Lichess puzzle") + ".pgn"
 
 

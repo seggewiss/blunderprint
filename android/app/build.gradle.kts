@@ -125,6 +125,9 @@ chaquopy {
         providers.gradleProperty("buildPython").orNull?.let { buildPython(it) }
         pip {
             install("chess==2.0.0")
+            // Chaquopy's own wheels for Python 3.12: the scan reads the page with numpy and Pillow.
+            install("numpy==1.26.2")
+            install("pillow==11.0.0")
         }
     }
     sourceSets {

@@ -36,11 +36,14 @@ dependencies = [
 coach = ["anthropic>=2.0"]
 # DGT Pegasus electronic board over Bluetooth LE (experimental).
 eboard = ["bleak>=1.0"]
+# The book reader (diagrams.py): numpy and Pillow, no OpenCV; the Android app's Python has both.
+books = ["numpy>=1.26", "pillow>=10.1"]
 all = ["blunderprint[coach,eboard]"]
 
 [dependency-groups]
 dev = [
-    "blunderprint[all]",
+    "blunderprint[all,books]",
+    "opencv-python-headless>=4.10",   # the reference OpenCV that tests/test_cvlite.py compares with, and the tools' drawing
     "pytest>=8.3",
     "pytest-qt>=4.4",
     "ruff==0.17.7",           # pinned: new rules or inference changes shouldn't break CI on their own;

@@ -347,9 +347,10 @@ def train_screen() -> dict:
 
 
 @phone.answer
-def drill_start(session: bool, category: str = "") -> dict:
+def drill_start(session: bool = False, category: str = "") -> dict:
     """Train 10 min (session=True): the due drill cards, up to the Train limit; no cards: {"next": "puzzles"}. The free
-    drill (session=False) otherwise. category: only the game cards of that category (the focus's 'Practise' button)."""
+    drill (session=False) otherwise. category: only the game cards of that category (the focus's 'Practise' button), or
+    training.BOOK_FILTER for the exercises from your books (the Books screen's Redo)."""
     global _drill
     con = db.db()
     level = training.stored_level(con)

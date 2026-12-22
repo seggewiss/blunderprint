@@ -49,6 +49,17 @@
             </intent-filter>
         </activity>
 
+        <!-- The camera app writes a scanned page into the cache (xml/file_paths.xml); no camera permission is needed. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.scans"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
         <!-- A Lichess game with the screen off: the clocks in a notification while the game goes on. -->
         <service
             android:name=".PlayService"

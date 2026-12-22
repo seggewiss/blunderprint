@@ -150,7 +150,7 @@ fun BackBar(title: String, backLabel: String, onBack: () -> Unit) {
 }
 
 /**
- * A confirmation dialog with Cancel and a confirm button. The confirm button is
+ * A confirmation dialog with Cancel ([dismiss]) and a confirm button. The confirm button is
  * filled with the danger colour.
  */
 @Composable
@@ -160,6 +160,7 @@ fun ConfirmDialog(
     confirm: String,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    dismiss: String = "Cancel",
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -181,7 +182,7 @@ fun ConfirmDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel", color = TextColor)
+                Text(dismiss, color = TextColor)
             }
         },
     )
