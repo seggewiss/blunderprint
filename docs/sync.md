@@ -47,7 +47,8 @@ What this means for each kind of data:
 
 - **Games** are one row per hash: a game fetched by the backend and imported on a device is one game.
 - **Analysis** (moves, a game's summary, drill cards): the latest analysis wins. A device doesn't analyse a game
-  another device has analysed already.
+  another device has analysed already. The phone analyses only games at least an hour old that no device has analysed,
+  while it charges, and checks again right before saving (after a sync round), so a PC that's on gets them first.
 - **Answers** (drill_reviews, puzzle and endgame attempts, the training log) are events with their own ids, so
   every answer is kept. When an answer arrives that is older than one this device has for the same card, the card's
   schedule is worked out again from all its answers in time order (`srs.replay`) and the result is synced as a

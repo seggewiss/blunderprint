@@ -37,6 +37,8 @@ fun TrainScreen(
     onPuzzles: () -> Unit,
     onEndgames: () -> Unit,
     onToday: () -> Unit,
+    onGames: () -> Unit,
+    onPlan: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         Column(
@@ -61,7 +63,7 @@ fun TrainScreen(
             }
             notice?.let { Text(it, fontSize = 14.sp, color = TextColor) }
         }
-        PlacesBar(selected = Place.TRAIN, onToday = onToday, onTrain = {})
+        PlacesBar(selected = Place.TRAIN, onToday = onToday, onTrain = {}, onGames = onGames, onPlan = onPlan)
     }
 }
 

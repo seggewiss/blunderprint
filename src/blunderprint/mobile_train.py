@@ -1,9 +1,11 @@
 """The phone's Train screen and Drill: Train 10 min's drill cards, then its puzzles (mobile_puzzles), and the free drill.
 The same cards, one try and words as ui/drill.py, through training.py. One drill at a time, kept here. Every public
-function returns a JSON string (phone.answer).
+function returns a JSON string (phone.answer). The drill can be limited to one category of game cards (Plan's focus
+on Today and Plan: 'Practise · N cards').
 
 The phone has no Maia, so it never works out a card's solution and never deletes another level's solutions (that's the
-PC's job, and the deletes would sync): a card without a solution for the level the PC stored waits for the PC. No Qt
+PC's job, and the deletes would sync): a card without a solution for the level the PC stored waits for the PC. The
+games the phone analyses itself (mobile_analysis) give cards the same way, and those wait for the PC too. No Qt
 here."""
 from __future__ import annotations
 
@@ -43,6 +45,7 @@ class _Drill:
     solved: int = 0
     started: float = 0.0
     include_all: bool = False
+    category: str = ""        # only game cards of this category ("" for all cards, and the puzzles)
     level: int | None = None  # the Maia level the PC stored the solutions for; None: Stockfish's first choice
     cards: list[dict] = dataclasses.field(default_factory=list)
     held_back: int = 0
@@ -101,7 +104,8 @@ def _count(d: _Drill, outcome: str) -> None:
 def _load(d: _Drill, advance: bool = False) -> None:
     """The cards again (the desktop's refresh): a locked card stays on screen until Next card, unless advance."""
     con = db.db()
-    cards, held = training.due_cards(con, d.level, all_cards=d.include_all)  # waiting_ok=False: the PC's cards wait
+    cards, held = training.due_cards(con, d.level, all_cards=d.include_all,
+                                     category=d.category or None)  # waiting_ok=False: the PC's cards wait
     for c in cards:
         if c["kind"] == "game" and d.level is not None:
             row = human.stored(con, c["game_id"], c["ply"], d.level)
@@ -343,20 +347,20 @@ def train_screen() -> dict:
 
 
 @phone.answer
-def drill_start(session: bool) -> dict:
+def drill_start(session: bool, category: str = "") -> dict:
     """Train 10 min (session=True): the due drill cards, up to the Train limit; no cards: {"next": "puzzles"}. The free
-    drill (session=False) otherwise."""
+    drill (session=False) otherwise. category: only the game cards of that category (the focus's 'Practise' button)."""
     global _drill
     con = db.db()
     level = training.stored_level(con)
     if session:
-        cards, _held = training.due_cards(con, level)
+        cards, _held = training.due_cards(con, level, category=category or None)
         if not cards:
             return {"next": "puzzles"}
         d = _Drill(session=True, title=training.TRAIN_TITLE, limit=min(training.TRAIN_CARDS, len(cards)),
-                   started=time.monotonic(), level=level)
+                   started=time.monotonic(), level=level, category=category)
     else:
-        d = _Drill(level=level)
+        d = _Drill(level=level, category=category)
     _drill = d
     _load(d)
     return _view(d)

@@ -32,8 +32,8 @@ SKIPPED_TOAST = "Skipped: counted as missed, back tomorrow."
 BRINGS_BACK_PHONE = "Settings › Training on your PC brings it back."
 BRINGS_BACK_DESKTOP = "Settings › Training brings it back."
 NONE_DUE = "No cards due. Well done."
-NONE_DUE_PHONE = ("New cards come from games your PC analyses and from puzzles you miss. Or switch on Include cards "
-                  "that aren't due.")
+NONE_DUE_PHONE = ("New cards come from games your PC or this phone analyses and from puzzles you miss. Or switch on "
+                  "Include cards that aren't due.")
 NONE_DUE_DESKTOP = "Analyse more games or play puzzles to get new cards, or tick 'Include cards that aren't due'."
 
 

@@ -8,6 +8,7 @@ import android.provider.Settings
 import com.chaquo.python.PyObject
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -28,8 +29,14 @@ object Core {
     private const val TRAIN = "blunderprint.mobile_train"
     private const val PUZZLES = "blunderprint.mobile_puzzles"
     private const val ENDGAMES = "blunderprint.mobile_endgames"
+    private const val GAMES = "blunderprint.mobile_games"
+    private const val PLAN = "blunderprint.mobile_plan"
+    private const val ANALYSIS = "blunderprint.mobile_analysis"
 
     private val dispatcher = Executors.newSingleThreadExecutor { Thread(it, "python") }.asCoroutineDispatcher()
+    // A game's analysis takes half a minute; it runs here so the screens' calls on "python" never wait for it.
+    private val analysisDispatcher =
+        Executors.newSingleThreadExecutor { Thread(it, "python-analysis") }.asCoroutineDispatcher()
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val main = Handler(Looper.getMainLooper())
 
@@ -41,6 +48,11 @@ object Core {
         fun update(done: Int, total: Int)
     }
 
+    /** Python reports a game analysis's progress through this (it calls progress.report(text)). */
+    fun interface TextProgress {
+        fun report(text: String)
+    }
+
     /** Starts Python and the core. Call once, from App.onCreate. */
     fun init(context: Context) {
         if (!Python.isStarted()) Python.start(AndroidPlatform(context.applicationContext))
@@ -49,7 +61,10 @@ object Core {
         val engine = File(app.applicationInfo.nativeLibraryDir, "libstockfish.so").absolutePath
         scope.launch {
             val state = parseState(call(MOBILE, "start", app.filesDir.absolutePath, KeystoreSecrets(app), engine))
-            if (state.connected) SyncWorker.schedule(app)
+            if (state.connected) {
+                SyncWorker.schedule(app)
+                AnalysisWorker.scheduleIfEnabled(app)
+            }
         }
     }
 
@@ -93,8 +108,9 @@ object Core {
 
     suspend fun trainScreen(): TrainMenu = parseTrainMenu(call(TRAIN, "train_screen"))
 
-    /** [session] true is Train 10 min; false is the free Drill. */
-    suspend fun drillStart(session: Boolean): DrillView = parseDrill(call(TRAIN, "drill_start", session))
+    /** [session] true is Train 10 min; false is the free Drill. [category] "" is every due card; else that mistake kind. */
+    suspend fun drillStart(session: Boolean, category: String = ""): DrillView =
+        parseDrill(call(TRAIN, "drill_start", session, category))
 
     suspend fun drillView(): DrillView = parseDrill(call(TRAIN, "drill_view"))
 
@@ -187,12 +203,108 @@ object Core {
     /** Done for today: returns the words of the log. */
     suspend fun endgamesDone(): String = parseMessage(call(ENDGAMES, "endgames_done"))
 
+    // ---- Games (blunderprint.mobile_games)
+
+    /** [show] is "all", "count" or "other"; [query] is the search text ("" for none). */
+    suspend fun gamesScreen(show: String, query: String): GamesList =
+        parseGamesList(call(GAMES, "games_screen", show, query))
+
+    suspend fun gamesSync(): GamesSync = parseGamesSync(call(GAMES, "games_sync"))
+
+    suspend fun gameActions(gameId: Int): GameActions =
+        parseGameActions(call(GAMES, "game_actions", gameId), gameId)
+
+    /** Runs one action of the actions sheet, by its id (not "open": that is [gameOpen]). */
+    suspend fun gameAction(gameId: Int, action: String): GameActionResult =
+        parseGameActionResult(call(GAMES, "game_action", gameId, action))
+
+    suspend fun gameOpen(gameId: Int): GameView = parseGameView(call(GAMES, "game_open", gameId))
+
+    /** [delta] is "start", "back", "forward" or "end". */
+    suspend fun gameStep(delta: String): GameView = parseGameView(call(GAMES, "game_step", delta))
+
+    suspend fun gameGoto(ply: Int): GameView = parseGameView(call(GAMES, "game_goto", ply))
+
+    suspend fun gameFlip(): GameView = parseGameView(call(GAMES, "game_flip"))
+
+    /** Saves the notes of the open game; returns the core's "saved" word. */
+    suspend fun gameNotes(text: String): String = parseSaved(call(GAMES, "game_notes", text))
+
+    suspend fun gameHideEngine(on: Boolean): GameView = parseGameView(call(GAMES, "game_hide_engine", on))
+
+    suspend fun gameCategories(ply: Int): GameCategories = parseGameCategories(call(GAMES, "game_categories", ply))
+
+    suspend fun gameSetCategory(ply: Int, category: String): GameView =
+        parseGameView(call(GAMES, "game_set_category", ply, category))
+
+    /** The PGN of the open game, and its name for the share sheet. */
+    suspend fun gamePgn(): Pgn = parsePgn(call(GAMES, "game_pgn"))
+
+    /** Analyses the open game now, on the phone; [onReport] gets the progress text. */
+    /** Analyses the open game now: the half minute of work on the analysis thread, then the save on the main one. */
+    suspend fun gameAnalyse(onReport: (String) -> Unit): GameView {
+        callOn(analysisDispatcher, GAMES, "game_analyse", textProgress(onReport))
+        return parseGameView(call(GAMES, "game_analysed"))
+    }
+
+    // ---- Plan (blunderprint.mobile_plan)
+
+    suspend fun planScreen(): PlanView = parsePlan(call(PLAN, "plan_screen"))
+
+    /** Ticks a task of [date] (the day's "2026-12-21"); the answer is the plan with its toast. */
+    suspend fun planTick(taskId: Int, date: String, done: Boolean): PlanView =
+        parsePlan(call(PLAN, "plan_tick", taskId, date, done))
+
+    // ---- Analysis (blunderprint.mobile_analysis)
+
+    suspend fun analysisSettings(): AnalysisSettings = parseAnalysisSettings(call(ANALYSIS, "analysis_settings"))
+
+    suspend fun analysisEnable(on: Boolean): AnalysisSettings =
+        parseAnalysisSettings(call(ANALYSIS, "analysis_enable", on))
+
+    /** How many games wait for analysis, counting only those in the library for at least [grace] minutes. */
+    suspend fun analysisPending(grace: Int): List<Int> {
+        val ids = JSONObject(call(ANALYSIS, "analysis_pending", grace)).optJSONArray("ids") ?: return emptyList()
+        return (0 until ids.length()).map { ids.getInt(it) }
+    }
+
+    /** Python's progress object for a background analysis: report(text), and cancelled() once [stopped] says so. */
+    class AnalysisProgress(private val onReport: (String) -> Unit, private val stopped: () -> Boolean) {
+        fun report(text: String) = onReport(text)
+        fun cancelled(): Boolean = stopped()
+    }
+
+    /** Result of one game's background analysis: [ok] when it's ready to save, [stopped] when the charger went. */
+    data class GameRun(val ok: Boolean, val stopped: Boolean)
+
+    /** Analyses one game in memory on the analysis thread, so the app's screens never wait for it. */
+    suspend fun analysisGame(id: Int, number: Int, games: Int, progress: AnalysisProgress): GameRun {
+        val o = JSONObject(callOn(analysisDispatcher, ANALYSIS, "analysis_game", id, progress, number, games))
+        return GameRun(o.optBoolean("ok"), o.optBoolean("stopped"))
+    }
+
+    /** Saves a game's analysis unless another device analysed it meanwhile (run a sync round first). */
+    suspend fun analysisSave(id: Int): Boolean = JSONObject(call(ANALYSIS, "analysis_save", id)).optBoolean("saved")
+
+    /** Records the run for the Analysis card's status line. */
+    suspend fun analysisFinish(analysed: Int, skipped: Int) {
+        call(ANALYSIS, "analysis_finish", analysed, skipped)
+    }
+
+    /** The progress object for Python, reporting on the main thread. */
+    private fun textProgress(onReport: (String) -> Unit): TextProgress =
+        TextProgress { text -> main.post { onReport(text) } }
+
     /**
      * Calls a function of one of the core's phone modules on the Python thread and returns its JSON answer.
      * [module] is one of the dotted names above.
      */
-    private suspend fun call(module: String, name: String, vararg args: Any?): String = withContext(dispatcher) {
-        val target = modules.getOrPut(module) { Python.getInstance().getModule(module) }
-        target.callAttr(name, *args).toString()
-    }
+    private suspend fun call(module: String, name: String, vararg args: Any?): String =
+        callOn(dispatcher, module, name, *args)
+
+    private suspend fun callOn(on: CoroutineDispatcher, module: String, name: String, vararg args: Any?): String =
+        withContext(on) {
+            val target = synchronized(modules) { modules.getOrPut(module) { Python.getInstance().getModule(module) } }
+            target.callAttr(name, *args).toString()
+        }
 }
