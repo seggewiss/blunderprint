@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -31,6 +32,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -284,18 +286,21 @@ internal fun Segment(label: String, selected: Boolean, onClick: () -> Unit, modi
     val shape = RoundedCornerShape(6.dp)
     Box(
         modifier
-            .height(40.dp)
+            .heightIn(min = 40.dp)
             .clip(shape)
             .background(if (selected) AccentChipColor else SurfaceColor)
             .border(1.dp, if (selected) AccentLineColor else BorderColor, shape)
-            .clickable(role = Role.Button, onClick = onClick),
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center,
     ) {
+        // A long label (Games that don't (3)) takes two lines; the segment grows with it instead of cutting it off.
         Text(
             label,
             fontSize = 13.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             color = TextColor,
+            textAlign = TextAlign.Center,
         )
     }
 }
