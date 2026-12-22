@@ -46,7 +46,7 @@ class EndgamesTab(QWidget):
         self._before: tuple[str, endgames.Probe] | None = None  # (fen, probe) of the position you move from
         self._note: str | None = None        # 'Faster: ...' for the move just played
         self._better: list = []              # moves that would have kept the result (after a slip)
-        self._slip_html = ""
+        self._slip_spans: list[list[str]] = []  # the slip's words, kept for the better-moves line after it
         self._slip_final = False             # the slip ended the game (stalemate...): no playing on
         self.session = [0, 0]  # attempts, successes
         self.session_start: float | None = None
@@ -98,11 +98,14 @@ class EndgamesTab(QWidget):
         self.prompt = QLabel("Choose a topic and press Start.")
         self.prompt.setObjectName("h2")
         self.prompt.setWordWrap(True)
+        self.prompt.setTextFormat(Qt.TextFormat.RichText)
         self.lesson = QLabel()
         self.lesson.setWordWrap(True)
+        self.lesson.setTextFormat(Qt.TextFormat.RichText)
         self.setup = QLabel()
         self.setup.setObjectName("muted")
         self.setup.setWordWrap(True)
+        self.setup.setTextFormat(Qt.TextFormat.RichText)
         self.feedback = QLabel()
         self.feedback.setWordWrap(True)
         self.feedback.setTextFormat(Qt.RichText)
@@ -184,7 +187,7 @@ class EndgamesTab(QWidget):
             lines.append(f"{mark}<b>{t.name}</b>: {endgames.progress_text(con, t.id)}")
         self.progress.setText("<br>".join(lines))
         a, s = self.session
-        self.session_label.setText(f"This session: {s} of {a} solved" if a else "This session: nothing yet")
+        self.session_label.setText(endgames.session_text(a, s))
         self.btn_done.setEnabled(a > 0)
 
     def _topic_changed(self, _i=None) -> None:
@@ -202,10 +205,7 @@ class EndgamesTab(QWidget):
         self._show_method(not self._tried_today(tid))
 
     def _tried_today(self, topic: str) -> bool:
-        con = db.db()
-        endgames.init(con)
-        return con.execute("SELECT 1 FROM endgame_attempts WHERE topic=? AND date=? LIMIT 1",
-                           (topic, db.today())).fetchone() is not None
+        return endgames.tried_today(db.db(), topic)
 
     def _show_method(self, show: bool) -> None:
         """Open before the first attempt of the topic each day, folded after that (the button opens it)."""
@@ -257,16 +257,9 @@ class EndgamesTab(QWidget):
         self._engine_path = analysis.find_engine(db.get("engine_path"))
         if self.session_start is None:
             self.session_start = time.monotonic()
-        who = "White" if pos.player == chess.WHITE else "Black"
-        if pos.goal == "win":
-            goal = "mate the lone king" if pos.until == "mate" else "queen the pawn safely"
-        else:
-            goal = f"hold the draw ({endgames.HOLD_MOVES} moves)"
-        self.prompt.setText(f"You play {who}: {goal}.")
-        same = pos.lesson == endgames.TOPIC[pos.topic].intro  # random positions: the topic text is shown above
-        self.lesson.setText(f"<b>{pos.name}.</b>" + ("" if same else f" {pos.lesson}"))
-        self.setup.setText(f"Pieces: {endgames.describe_pieces(self.game)}. "
-                           f"{'White' if self.game.turn == chess.WHITE else 'Black'} to move.")
+        self.prompt.setText(theme.spans_html(endgames.prompt_text(pos)))
+        self.lesson.setText(theme.spans_html(endgames.lesson_spans(pos)))
+        self.setup.setText(theme.spans_html(endgames.setup_text(self.game)))
         self.feedback.setText("")
         self.board.set_position(self.game, None, [], orientation=pos.player)
         if self.game.turn == pos.player:
@@ -288,9 +281,10 @@ class EndgamesTab(QWidget):
         self._before = (fen, p)
         if self.player_moves == 0 and self.best is None and p.dtm and self.pos.until == "mate" \
                 and self.pos.goal == "win":
-            self.best = (p.dtm + 1) // 2
+            best = (p.dtm + 1) // 2
+            self.best = best
             if self.state == "player" and not self.feedback.text():
-                self.feedback.setText(f"<span style='color:{theme.TEXT_2}'>With best play: mate in {self.best}.</span>")
+                self.feedback.setText(theme.spans_html(endgames.best_play_spans(best)))
 
     def _set_state(self, state: str) -> None:
         self.state = state
@@ -299,7 +293,6 @@ class EndgamesTab(QWidget):
 
     def _update_buttons(self) -> None:
         s = self.state
-        has_pos = self.pos is not None
         self.btn_takeback.setVisible(s in ("player", "slip"))
         self.btn_takeback.setEnabled(s == "slip" or (s == "player" and self.player_moves > 0))
         self.btn_takeback.setObjectName("primary" if s == "slip" else "")
@@ -309,7 +302,7 @@ class EndgamesTab(QWidget):
         self.btn_again.setVisible(s == "over")
         self.btn_next.setVisible(s == "over")
         self.btn_next.setObjectName("primary" if s == "over" else "")
-        self.btn_again.setText("New position" if has_pos and endgames.TOPIC[self.pos.topic].random else "Again")
+        self.btn_again.setText(endgames.again_label(self.pos) if self.pos is not None else "Again")
         for b in (self.btn_takeback, self.btn_next):
             b.style().unpolish(b)
             b.style().polish(b)
@@ -347,30 +340,23 @@ class EndgamesTab(QWidget):
         self._pending = after
         self._slip_final = final
         self._better = []
+        assert self.pos is not None
         reason = why or endgames.slip_reason(before, move, self.pos.player)
-        lost = "the win" if self.pos.goal == "win" else "the draw"
-        html = f"<span style='color:{theme.SERIOUS}'><b>{before.san(move)} gives away {lost}.</b></span>"
-        if reason:
-            html += f" {reason}"
-        if res is not None and not why:
-            html += f" With best play it's now {'only a draw' if res == 'draw' else 'lost'}."
-        self._slip_html = html
+        self._slip_spans = endgames.slip_spans(before.san(move), self.pos.goal, reason, None if why else res)
         self.board.set_position(self.game, move, [])
         self._set_state("slip")
         if pre is not None:
             self._show_better(pre)
         else:
-            self.feedback.setText(html + " Looking up the better moves…")
+            self.feedback.setText(theme.spans_html(self._slip_spans + endgames.looking_up_spans()))
             self._async(lambda: endgames.probe(before), lambda p, err: self._show_better(p) if err is None
-                        else self.feedback.setText(self._slip_html + " Take it back and find a better move."))
+                        else self.feedback.setText(theme.spans_html(self._slip_spans + endgames.no_lookup_spans())))
 
     def _show_better(self, pre) -> None:
         if self.state != "slip":
             return
         self._better = pre.keeping(self.pos.goal) if pre is not None else []
-        better = endgames.better_text(self._better)
-        self.feedback.setText(self._slip_html + (f"<br><b>{better}</b> " if better else " ")
-                              + "Take it back to see them on the board.")
+        self.feedback.setText(theme.spans_html(self._slip_spans + endgames.better_spans(self._better)))
 
     def _promoted(self) -> bool:
         return any(m.promotion for i, m in enumerate(self.game.move_stack)
@@ -388,28 +374,17 @@ class EndgamesTab(QWidget):
             move = before.pop()
             self._slip(before, move, None, res=res, after=p)
             return
-        text = self._still_text(res, p)
+        assert self.pos is not None
+        text = endgames.still_spans(res, p, self.pos, self.player_moves)
         if self._note:
-            text += f"<br><span style='color:{theme.ACCENT}'>{self._note}</span>"
-        self.feedback.setText(text)
+            text = text + [["", "\n"], ["accent", self._note]]
+        self.feedback.setText(theme.spans_html(text))
         self._opponent_turn(p)
-
-    def _still_text(self, res: str | None, p) -> str:
-        if res == "win":
-            if self.pos.until == "mate" and p.dtm:
-                return f"<span style='color:{theme.GOOD_TEXT}'>Still winning</span>: mate in {(p.dtm + 1) // 2} " \
-                       "with best play."
-            return f"<span style='color:{theme.GOOD_TEXT}'>Still winning.</span>"
-        if res == "draw":
-            return f"<span style='color:{theme.GOOD_TEXT}'>Still a draw.</span> " \
-                   f"Move {self.player_moves} of {endgames.HOLD_MOVES}."
-        return ""
 
     def _went_offline(self) -> None:
         if not self.offline:
             self.offline = True
-            self.feedback.setText(f"<span style='color:{theme.WARNING}'>The Lichess tablebase can't be reached.</span> "
-                                  "Stockfish plays the other side; only the end of the game is judged.")
+            self.feedback.setText(theme.spans_html(endgames.offline_spans()))
 
     def _opponent_turn(self, p) -> None:
         """Play the opponent's move: the tablebase's best (from probe p, or a new probe), else Stockfish's."""
@@ -430,8 +405,7 @@ class EndgamesTab(QWidget):
 
         def got(r, err):
             if err is not None or r is None:
-                self.feedback.setText(f"<span style='color:{theme.CRITICAL}'>No opponent: {err}</span> "
-                                      "(no tablebase connection and no engine, see Settings).")
+                self.feedback.setText(theme.spans_html(endgames.no_opponent_spans(err)))
                 self._set_state("over")
                 return
             move, via_engine = r
@@ -463,17 +437,13 @@ class EndgamesTab(QWidget):
 
     # ------------------------------------------------------------------ buttons
     def _take_back(self) -> None:
-        arrows, text = [], "Taken back. Your move. (A takeback means this attempt isn't clean.)"
+        arrows, text = [], endgames.takeback_played_spans()
         if self.state == "slip":
             self.game.pop()
             self.player_moves -= 1
             arrows = [Arrow(m.move.from_square, m.move.to_square, BEST_ARROW) for m in self._better[:3]]
-            if arrows:
-                keep = "win" if self.pos.goal == "win" else "draw"
-                text = f"Taken back. The green arrows show moves that keep the {keep}: " \
-                       f"{endgames.better_text(self._better)[len('Better: '):]}"
-            else:
-                text = "Taken back. Your move."
+            assert self.pos is not None
+            text = endgames.takeback_slip_spans(self._better, self.pos.goal)
         elif self.state == "player" and self.player_moves > 0:
             self.game.pop()
             if self.game.turn != self.pos.player:
@@ -487,14 +457,14 @@ class EndgamesTab(QWidget):
         self._before = None
         last = self.game.peek() if self.game.move_stack else None
         self.board.set_position(self.game, last, arrows)
-        self.feedback.setText(text)
+        self.feedback.setText(theme.spans_html(text))
         self._enter_player()
 
     def _play_on(self) -> None:
         if self.state != "slip":
             return
         p, self._pending = self._pending, None
-        self.feedback.setText("Playing on. This attempt can still succeed, but not cleanly.")
+        self.feedback.setText(theme.spans_html(endgames.playon_spans()))
         self._opponent_turn(p)
 
     def _hint(self) -> None:
@@ -514,18 +484,18 @@ class EndgamesTab(QWidget):
 
         def got(move, err):
             if err is not None or move is None or self.state != "player":
-                self.feedback.setText(f"No hint available: {err}")
+                self.feedback.setText(theme.spans_html(endgames.no_hint_spans(err)))
                 return
             last = self.game.peek() if self.game.move_stack else None
             self.board.set_position(self.game, last, [Arrow(move.from_square, move.to_square, BEST_ARROW)])
-            self.feedback.setText(f"Hint: <b>{self.game.san(move)}</b>. (This attempt no longer counts as clean.)")
+            self.feedback.setText(theme.spans_html(endgames.hint_spans(self.game.san(move))))
 
         self._async(find, got)
 
     def _give_up(self) -> None:
         if self.state in ("player", "thinking", "slip"):
             self._token += 1
-            self._finish("fail", "Given up.")
+            self._finish("fail", endgames.GIVEN_UP)
 
     def _again(self) -> None:
         if self.pos is None:
@@ -569,6 +539,7 @@ class EndgamesTab(QWidget):
     # ------------------------------------------------------------------ the end
     def _finish(self, result: str, why: str) -> None:
         pos = self.pos
+        assert pos is not None
         success = result == "success"
         self._set_state("over")
         clean = success and self.clean
@@ -578,28 +549,11 @@ class EndgamesTab(QWidget):
         self.session[0] += 1
         if success:
             self.session[1] += 1
-        if success:
-            colour = theme.GOOD_TEXT
-            head = "Solved cleanly." if clean else "Solved, but not cleanly."
-        else:
-            colour = theme.SERIOUS
-            head = "Not this time."
-        html = f"<span style='color:{colour}'><b>{head}</b></span> {why}"
-        if success and pos.until == "mate" and pos.goal == "win":
-            html += f" You needed {moves} move{'s' if moves != 1 else ''}"
-            html += f" (best possible: {self.best})." if self.best else "."
-        if self.slips:
-            html += f" Slips: {self.slips}."
-        if endgames.TOPIC[pos.topic].random:
-            s = endgames.streak(con, pos.topic)
-            html += f"<br><span style='color:{theme.TEXT_2}'>{endgames.TOPIC[pos.topic].name}: " \
-                    f"{min(s, endgames.MASTERY)} of {endgames.MASTERY} clean in a row.</span>"
+        streak = endgames.streak(con, pos.topic) if endgames.TOPIC[pos.topic].random else None
         ticked = endgames.tick_milestone(con, pos.topic)
-        if ticked:
-            html += f"<br><span style='color:{theme.GOOD_TEXT}'><b>Milestone reached:</b> {ticked}</span>"
-        elif endgames.mastered(con, pos.topic):
-            html += f"<br><span style='color:{theme.GOOD_TEXT}'>{endgames.TOPIC[pos.topic].name} is mastered.</span>"
-        self.feedback.setText(html)
+        spans = endgames.finish_spans(pos, success, clean, why, moves, self.best, self.slips, streak, ticked,
+                                      endgames.mastered(con, pos.topic))
+        self.feedback.setText(theme.spans_html(spans))
         self._topic_changed_keep()
         self.refresh()
         self.dataChanged.emit()

@@ -4,11 +4,11 @@ One try, no hints. Before your move the panel says only whose turn it is and the
 one of three outcomes: solved (Good), sound but not the best (Hard: it gives nothing away, but lets the chance go) or
 a mistake (Again); a missed puzzle, or Skip, is Again. The locked card shows the move it wanted with a green arrow,
 why it works and its line to play through (← →), what your move costs, and the card's category. Next card and Export
-PGN (to look at the position in Fritz or another chess program) follow.
+PGN (to look at the position in Fritz or another chess program) follow. The rules and words are in training.py, which
+the phone's Drill uses too.
 """
 from __future__ import annotations
 
-import datetime as dt
 import html
 import time
 from collections.abc import Callable
@@ -29,32 +29,32 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import analysis, db, explain, export, human, plan, puzzles, scope, srs
+from .. import analysis, db, explain, export, human, plan, srs, training
 from . import theme
 from .board import INFO_ARROW, PLAYED_ARROW, SOUND_ARROW, BoardWidget
 from .charts import card
 from .export_dialog import export_position
 from .puzzle_player import PuzzlePlayer
 from .solution import move_arrows
-from .turn_line import SIDE_WIDTH, ResultBox, TurnLine, judgement_html, last_move_text, outcome_color
+from .turn_line import SIDE_WIDTH, ResultBox, TurnLine, judgement_html, outcome_color
 
-PUZZLE_FILTER = "Missed Lichess puzzles"
+
+def _grade_html(outcome: str, spans: list[list[str]]) -> str:
+    """'Counted as Good · back in 3 days': the grade in bold, in the outcome's colour (turn_line.OUTCOMES)."""
+    return "".join(f"<b style='color:{outcome_color(outcome)}'>{html.escape(text)}</b>" if "b" in style.split()
+                   else html.escape(text) for style, text in spans)
+
+
+def _line_html(spans: list[list[str]]) -> str:
+    """The category's line: the game move in bold, its judgement as the small coloured tag (turn_line.judgement_html)."""
+    tags = set(training.JUDGEMENT_STYLE.values())
+    return "".join(judgement_html(text.strip()) if style in tags else theme.spans_html([[style, text]])
+                   for style, text in spans)
+
+PUZZLE_FILTER = training.PUZZLE_FILTER
 EXPORT_TIP = ("Copy or save the position as PGN, with your move and the solution, for Fritz or another chess program "
               "(Ctrl C copies it)")
 TRY_ARROW = {analysis.SOLVED: INFO_ARROW, analysis.SOUND: SOUND_ARROW}  # else red
-
-
-def _days(n: int) -> str:
-    return "tomorrow" if n == 1 else f"in {n} days"
-
-
-def _date(iso: str | None) -> str:
-    """'16 Dec 2026'."""
-    try:
-        d = dt.date.fromisoformat(iso or "")
-    except ValueError:
-        return iso or ""
-    return f"{d.day} {d:%b %Y}"
 
 
 class DrillTab(QWidget):
@@ -250,10 +250,7 @@ class DrillTab(QWidget):
         t = self.train
         if t is None:
             return
-        n = min(t["limit"], t["done"] + (0 if self.answered else 1))
-        left = max(0, round((t["limit"] - t["done"]) * 0.75))
-        self.session_label.setText(f"{t['title']} · card {max(1, n)} of {t['limit']}"
-                                   + (f" · about {left} min left" if left else ""))
+        self.session_label.setText(training.session_text(t["title"], t["limit"], t["done"], self.answered))
 
     def _end_session(self, finished: bool) -> None:
         t, self.train = self.train, None
@@ -289,44 +286,10 @@ class DrillTab(QWidget):
         self.level = human.level_for(con)
         if self.level is not None:
             human.forget_other_levels(con, self.level)
-        self._how_text()
+        self.how.setText(training.how_text(self.level))
         filt = self.category.currentText() if self.category.currentIndex() > 0 else None
-        cards: list[dict] = []
-        if filt != PUZZLE_FILTER:
-            cond, params = scope.where(con)  # cards of games that don't count are paused
-            q = f"""SELECT d.*, m.fen_before, m.san, m.uci, m.best_uci, m.best_san, m.best_line, m.reply_line,
-                          m.eval_before, m.eval_after, m.judgement, COALESCE(m.user_category, m.category) AS cat,
-                          m.category AS auto_cat, m.user_category, m.color, p.eval_before AS prev_eval,
-                          g.date, g.opponent, g.white, g.black, g.time_class
-                   FROM drill d JOIN moves m ON m.game_id = d.game_id AND m.ply = d.ply
-                   LEFT JOIN moves p ON p.game_id = d.game_id AND p.ply = d.ply - 1
-                   JOIN games g ON g.id = d.game_id
-                   WHERE {cond} AND d.suspended IS NULL"""
-            if self.level is not None:
-                q += f" AND NOT {human.SET_ASIDE}"
-            if not self.all_cards.isChecked():
-                q += " AND d.due <= ?"
-                params.append(db.today())
-            if filt:
-                q += " AND COALESCE(m.user_category, m.category) = ?"
-                params.append(filt)
-            q += " ORDER BY d.due, d.interval, g.date DESC"
-            for r in con.execute(q, params):
-                d = dict(r)
-                d["kind"], d["key"] = "game", ("game", r["game_id"], r["ply"])
-                cards.append(d)
-        if filt in (None, PUZZLE_FILTER):
-            for r in puzzles.due_cards(con, self.all_cards.isChecked()):
-                d = dict(r)
-                d["kind"], d["key"] = "puzzle", ("puzzle", r["puzzle_id"])
-                cards.append(d)
-        cards.sort(key=lambda c: (c["due"] or "", c["interval"] or 0))  # stable: keeps the games' order
-        self._held_back = 0
-        left = srs.left_today(con)
-        if left is not None and not self.all_cards.isChecked():  # an answered card is no longer due: not counted
-            self._held_back = max(0, len(cards) - left)
-            cards = cards[:left]
-        self.cards = cards
+        self.cards, self._held_back = training.due_cards(con, self.level, all_cards=self.all_cards.isChecked(),
+                                                         category=filt, waiting_ok=True)
         self._update_counter()
         cur = self.current
         key = cur["key"] if cur is not None else None
@@ -336,25 +299,6 @@ class DrillTab(QWidget):
         elif self.answered and advance:  # the next card, not the one just answered unless it's the only one left
             rest = [c for c in self.cards if c["key"] != key]
             self._show(self._first_ready(rest) or self._first_ready(self.cards))
-
-    def _how_text(self) -> None:
-        if self.level is not None:
-            solution = (f"The move a card wants is the best move a player of about {self.level} would find: Maia, a "
-                        "network trained on millions of human games, says which moves those players look at (plus "
-                        "every check and capture), and Stockfish says which of them is best. Cards where only an "
-                        "engine finds the fix are set aside. ")
-        else:
-            solution = "The move a card wants is Stockfish's first choice. "
-        self.how.setText(
-            "Every mistake and blunder from your analysed games becomes a card, and so does every Lichess puzzle you "
-            "miss. The card shows only whose turn it is and the last move. " + solution
-            + "You get one move, no hints. Solved (Good): the move, or one about as good that loses nothing the move "
-              "keeps. Sound, not the best (Hard): your move gives nothing away, but lets the chance go, so the card "
-              "comes back until you find it. Mistake (Again): your move loses material, or leaves you clearly worse "
-              "than before the chance came. A puzzle has one line: the first wrong move misses it, and Skip counts "
-              "as missed. Then the card locks and shows the move with a green arrow, why it works, and its line to "
-              f"play through with ← →. A card comes back when your chance of still knowing it drops to "
-              f"{round(srs.retention() * 100)} %: mistakes tomorrow, the others later.")
 
     def _first_ready(self, cards: list[dict]) -> dict | None:
         """The first of these cards that has a solution a human finds (working it out if needed)."""
@@ -394,18 +338,7 @@ class DrillTab(QWidget):
         return True
 
     def _update_counter(self) -> None:
-        con = db.db()
-        hide = f" AND NOT {human.SET_ASIDE}" if self.level is not None else ""
-        own = con.execute(f"SELECT COUNT(*) FROM drill d WHERE due <= ? AND suspended IS NULL{hide}",
-                          (db.today(),)).fetchone()[0]
-        missed = puzzles.due_count(con)
-        due = f"{own + missed} due today" + (f" ({own} own mistakes, {missed} missed puzzles)" if missed else "")
-        limit = srs.daily_limit(con)
-        done = srs.reviewed_on(con)
-        today = f" · {done} of today's {limit} done" if limit else f" · {done} done today"
-        aside = human.set_aside_count(con) if self.level is not None else 0
-        aside_text = f" · {aside} set aside (only an engine finds the fix)" if aside else ""
-        self.counter.setText(f"{due}{today}{aside_text}")
+        self.counter.setText(training.counter_text(db.db(), self.level))
 
     def _set_answered(self, answered: bool) -> None:
         """Before the move the button skips the card; once it's locked, Next card (Space) and Export PGN…"""
@@ -459,15 +392,9 @@ class DrillTab(QWidget):
             self.context.show()
             self.board.interactive = False
             self.board.set_position(chess.Board())
-            if self._held_back:
-                limit = srs.daily_limit()
-                self.prompt.setText(f"That's today's {limit} cards. Well done.")
-                self.context.setText(f"The other {self._held_back} come back over the next days, so no day gets more "
-                                     "than your limit (Settings › Training).")
-            else:
-                self.prompt.setText("No cards due. Well done.")
-                self.context.setText("Analyse more games or play puzzles to get new cards, or tick "
-                                     "'Include cards that aren't due'.")
+            title, text = training.empty_words(self._held_back, srs.daily_limit() if self._held_back else 0)
+            self.prompt.setText(title)
+            self.context.setText(text)
             self.btn_next.setEnabled(self.train is not None)
             if self.train is not None:
                 self.btn_next.setText("Finish (Space)")
@@ -489,7 +416,7 @@ class DrillTab(QWidget):
         self.board.ask_promotion = False
         self.board.interactive = True
         self.board.set_position(board, board.peek() if board.move_stack else None, [], orientation=board.turn)
-        self.turn.set_turn(board.turn, last_move_text(board))
+        self.turn.set_turn(board.turn, training.last_move_text(board))
         if c.get("human_error"):
             self._say(c["human_error"])
 
@@ -498,32 +425,7 @@ class DrillTab(QWidget):
         c, s = self.current, self.player.solver
         if c is None or c["kind"] != "puzzle" or self.answered or s is None:
             return
-        self.turn.set_turn(s.board.turn, last_move_text(s.board))
-
-    def _solution(self, c: dict) -> tuple[str | None, str, str]:
-        """The card's solution: (uci, SAN, line), the human-best move when there is one."""
-        h = c.get("human")
-        if h and h["uci"]:
-            return h["uci"], h["san"], h["line"]
-        return c["best_uci"], c["best_san"], c["best_line"]
-
-    @staticmethod
-    def _before(c: dict, board: chess.Board) -> int | None:
-        """The position's score before the move, for the player (from the game's analysis)."""
-        return analysis.pov(c["eval_before"], board.turn) if c.get("eval_before") is not None else None
-
-    @staticmethod
-    def _prev(c: dict, board: chess.Board) -> int | None:
-        """The score before the opponent's last move, for the player: what you had before the chance came."""
-        return analysis.pov(c["prev_eval"], board.turn) if c.get("prev_eval") is not None else None
-
-    def _engine(self):
-        if self.engine is None:
-            path = analysis.find_engine(db.get("engine_path"))
-            if not path:
-                raise RuntimeError("No chess engine found (see Settings).")
-            self.engine = analysis.open_engine(path)
-        return self.engine
+        self.turn.set_turn(s.board.turn, training.last_move_text(s.board))
 
     # ------------------------------------------------------------------ the one try
     def _attempt(self, move: chess.Move) -> None:
@@ -534,36 +436,28 @@ class DrillTab(QWidget):
             self.player.handle(move)
             return
         board = chess.Board(c["fen_before"])
-        target, _sol_san, _sol_line = self._solution(c)
         QApplication.setOverrideCursor(QCursor(Qt.CursorShape.WaitCursor))
         try:
-            a = analysis.check_attempt(self._engine(), c["fen_before"], move, c["uci"],
-                                       target_uci=target if c.get("human") else None,
-                                       before_cp=self._before(c, board), prev_cp=self._prev(c, board))
+            j = training.judge(self._engine(), c, move)
         except Exception as exc:  # not the player's fault: the move doesn't count, and they can make it again
             self._say(f"Couldn't check the move: {exc}")
             return
         finally:
             QApplication.restoreOverrideCursor()
         self._tried = [move]
-        best = a.best_pv[0] if a.best_pv else None
-        if a.outcome == analysis.SOLVED and (best is None or best == move):
-            note = "That's the move. Step through its line below." if best is not None else ""
-        else:
-            note = a.try_text
-        self._try_text = a.try_text
-        self._lock(c, a.outcome, export.move_label(board, move), note)
+        self._try_text = j["try_text"]
+        self._lock(c, j["outcome"], j["move"], j["note"])
+        best = j["best"]
         if best is None:  # no line to show: your move stays on the board
             after = board.copy()
             after.push(move)
             self.board.set_position(after, move, [])
             return
         start = self._start if self._start is not None and self._start.fen() == board.fen() else board
-        self._sol = (a.best_pv, a.move_text, 0)
-        yours = a.played_pv if a.outcome == analysis.MISTAKE_OUTCOME and move != best else None
-        self.result.solution.show_line(start, f"The move: {export.move_label(board, best)}", a.move_text, a.best_pv,
-                                       move_arrows(move, best, TRY_ARROW.get(a.outcome, PLAYED_ARROW)), yours,
-                                       at=1 if move == best else 0)
+        self._sol = (j["best_pv"], j["move_text"], 0)
+        self.result.solution.show_line(start, f"The move: {j['best_label']}", j["move_text"], j["best_pv"],
+                                       move_arrows(move, best, TRY_ARROW.get(j["outcome"], PLAYED_ARROW)),
+                                       j["yours"] or None, at=1 if move == best else 0)
 
     def _puzzle_finished(self, clean: bool) -> None:
         c, s = self.current, self.player.solver
@@ -579,7 +473,7 @@ class DrillTab(QWidget):
         else:
             label = ""
         self._lock(c, "solved" if clean else "missed", label,
-                   "" if clean else "A puzzle has one line: any other move counts as a miss.")
+                   "" if clean else training.NOT_ONE_LINE)
         if not clean and not s.done:  # the solution from where you went wrong
             line = s.moves[s.i:]
             reason = explain.puzzle_reason(s.board, line)
@@ -590,15 +484,18 @@ class DrillTab(QWidget):
     def _seconds(self) -> float:
         return round(time.monotonic() - self._shown_at, 1)
 
+    def _engine(self):
+        if self.engine is None:
+            path = analysis.find_engine(db.get("engine_path"))
+            if not path:
+                raise RuntimeError("No chess engine found (see Settings).")
+            self.engine = analysis.open_engine(path)
+        return self.engine
+
     def _lock(self, c: dict, outcome: str, move: str, note: str) -> None:
         """The one try is made: count it (outcome: analysis.SOLVED / SOUND / MISTAKE_OUTCOME, or a puzzle's
         'solved' / 'missed'), and lock the card with how it was counted and its category."""
-        con = db.db()
-        grade = srs.grade_for(outcome)
-        if c["kind"] == "puzzle":
-            r = puzzles.repeat(con, c["puzzle_id"], grade, seconds=self._seconds())
-        else:
-            r = srs.review(con, "game", (c["game_id"], c["ply"]), grade, seconds=self._seconds())
+        r = training.lock(db.db(), c, outcome, self._seconds())
         solved = outcome == analysis.SOLVED
         self._outcome = outcome
         self.board.interactive = False
@@ -611,9 +508,7 @@ class DrillTab(QWidget):
         self._say("")
         self.result.show_result(outcome, move, note)
         self._category(c)
-        tail = ", until you find the move" if outcome == analysis.SOUND else ""
-        self.result.set_grade(f"Counted as <b style='color:{outcome_color(outcome)}'>{srs.GRADE_NAMES[r.grade]}</b>"
-                              f" · back {_days(r.interval)}{tail}")
+        self.result.set_grade(_grade_html(outcome, training.grade_spans(outcome, r)))
         self.result.show()
         self._set_answered(True)
         self._update_counter()
@@ -621,45 +516,16 @@ class DrillTab(QWidget):
 
     def _category(self, c: dict) -> None:
         """What the locked card shows: the category, where the card is from, and your game move."""
-        if c["kind"] == "puzzle":
-            n = (c["attempts"] or 0) + 1
-            seen = "first time in the Drill" if n == 1 else f"{n} times in the Drill"
-            rating = f"Puzzle rating {c['rating']}" if c["rating"] else ""
-            self.result.set_category(puzzles.category(c["themes"]), " · ".join(x for x in (rating, seen) if x))
-            return
-        opp = c["opponent"] or f"{c['white']} – {c['black']}"
-        detail = " · ".join(x for x in (f"vs {opp}", _date(c["date"]), c.get("time_class") or "") if x)
-        try:
-            played = export.move_label(chess.Board(c["fen_before"]), chess.Move.from_uci(c["uci"]))
-        except (ValueError, AssertionError):
-            played = c["san"] or ""
-        j = (c["judgement"] or "").lower()
-        if analysis.let_go(c["cat"], chess.Board(c["fen_before"]).turn, c.get("eval_before"), c.get("eval_after"),
-                           c.get("prev_eval")):
-            too = self._outcome == analysis.SOUND and self._tried and self._tried[0].uci() != c["uci"]
-            let_go = export.LET_GO.replace("sound,", "sound too,") if too else export.LET_GO
-            line = f"In the game you played <b>{html.escape(played)}</b>: {let_go}"
-        else:
-            line = (f"In the game you played <b>{html.escape(played)}{theme.JUDGEMENT_MARK.get(j, '')}</b> "
-                    f"{judgement_html(j)}")
-        self.result.set_category(c["cat"] or "", detail, line)
+        pill, detail, line = training.category_parts(c, self._outcome, self._tried)
+        self.result.set_category(pill, detail, _line_html(line))
 
     # ------------------------------------------------------------------ Export PGN
     def _pgn(self) -> tuple[str, str]:
         """The locked card as PGN, and a file name for it; nothing before the card locks."""
         c = self.current
-        if c is None or not self.answered or self._start is None:
+        if c is None or not self.answered:
             return "", ""
-        con = db.db()
-        line, reason, at = self._sol
-        if c["kind"] == "puzzle":
-            return (export.puzzle_pgn(self._start, self._tried, self._outcome, c["puzzle_id"], c["url"], c["rating"],
-                                      puzzles.category(c["themes"]), solution=line, solution_at=at,
-                                      solution_text=reason),
-                    export.puzzle_file_name(c["puzzle_id"]))
-        return (export.game_card_pgn(con, c["game_id"], c["ply"], self._tried, self._outcome, self._try_text,
-                                     line, reason),
-                export.game_card_file_name(con, c["game_id"], c["ply"]))
+        return training.pgn(db.db(), c, self._start, self._tried, self._outcome, self._try_text, self._sol)
 
     def export_pgn(self) -> None:
         text, name = self._pgn()
@@ -680,16 +546,13 @@ class DrillTab(QWidget):
         c = self.current
         if c is None:
             return []
-        out: list[tuple[str, str, Callable[[], None]]] = []
-        if c["kind"] == "game" and self.level is not None:
-            out.append(("Not a human move", "Takes the card out: the solution is a move players at your level "
-                        "wouldn't find. Settings › Training brings it back.", lambda: self._take_out("not human")))
-        if c["kind"] == "game" and self.answered:
-            out.append(("Wrong category…", "Choose the right kind of mistake. Your focus and statistics follow it.",
-                        self._category_menu))
-        out.append(("Suspend card", "Takes the card out of the drill. Settings › Training brings it back.",
-                    lambda: self._take_out("suspended")))
-        return out
+        actions: dict[str, Callable[[], None]] = {
+            "not_human": lambda: self._take_out("not human"),
+            "category": self._category_menu,
+            "suspend": lambda: self._take_out("suspended"),
+        }
+        return [(text, tip, actions[key]) for key, text, tip in
+                training.wrong_actions(c, self.answered, self.level, back=training.BRINGS_BACK_DESKTOP)]
 
     def _wrong_menu(self) -> None:
         menu = QMenu(self)
@@ -705,16 +568,14 @@ class DrillTab(QWidget):
         c = self.current
         if c is None:
             return
-        kind, key = ("game", (c["game_id"], c["ply"])) if c["kind"] == "game" else ("puzzle", c["puzzle_id"])
-        srs.suspend(db.db(), kind, key, reason)
+        training.take_out(db.db(), c, reason)
 
         def undo() -> None:
-            srs.suspend(db.db(), kind, key, None)
+            training.put_back(db.db(), c)
             self.answered = True
             self.current = None
             self.refresh()
-        what = "not a human move" if reason == "not human" else "suspended"
-        self.undoable.emit(f"Card taken out: {what}.", undo)
+        self.undoable.emit(training.taken_out_text(reason), undo)
         self.answered = True
         self.refresh(advance=True)
         self.dataChanged.emit()
@@ -736,20 +597,12 @@ class DrillTab(QWidget):
 
     def _set_category(self, c: dict, cat: str) -> None:
         con = db.db()
-        before = c["user_category"]
-        con.execute("UPDATE moves SET user_category=? WHERE game_id=? AND ply=?",
-                    (None if cat == c["auto_cat"] else cat, c["game_id"], c["ply"]))
-        con.commit()
-        old = c["cat"]
-        c["cat"], c["user_category"] = cat, (None if cat == c["auto_cat"] else cat)
+        before = training.set_category(con, c, cat)
         if self.answered and self.current is c:
             self._category(c)
 
         def undo() -> None:
-            db.db().execute("UPDATE moves SET user_category=? WHERE game_id=? AND ply=?",
-                            (before, c["game_id"], c["ply"]))
-            db.db().commit()
-            c["cat"], c["user_category"] = old, before
+            training.restore_category(db.db(), c, before)
             if self.answered and self.current is c:
                 self._category(c)
             self.dataChanged.emit()
@@ -764,16 +617,13 @@ class DrillTab(QWidget):
             return
         skipped = c is not None and not self.answered
         if c is not None and skipped:  # Skip counts as missed
-            con = db.db()
             if c["kind"] == "puzzle":
                 self.player.stop()
-                puzzles.repeat(con, c["puzzle_id"], srs.AGAIN, seconds=self._seconds())
-            else:
-                srs.review(con, "game", (c["game_id"], c["ply"]), srs.AGAIN, seconds=self._seconds())
+            training.lock(db.db(), c, "skipped", self._seconds())
             self.session[1] += 1
             if self.train is not None:
                 self.train["done"] += 1
-            self.notice.emit("Skipped: counted as missed, back tomorrow.", "")
+            self.notice.emit(training.SKIPPED_TOAST, "")
         self.answered = True
         self.refresh(advance=True)
         if skipped:

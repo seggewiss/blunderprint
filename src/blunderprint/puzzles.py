@@ -30,6 +30,75 @@ def category(themes: str | None, angle: str | None = None) -> str:
     return ""
 
 
+# ---------------------------------------------------------------------------------------------- words
+# The Puzzles panel (ui/puzzles_tab.py) and the phone's puzzles (mobile_puzzles.py) say these, one copy.
+
+NOTE_MISSED = "Lichess counts any other move as a miss. It comes back in the Drill tomorrow."
+NOTE_SKIPPED = "Counted as missed. It comes back in the Drill tomorrow."
+SKIP_NOTE = "One wrong move ends the puzzle, and so does Skip."
+CHOOSE = "Choose a theme and press Start puzzles."
+LOADING = "Loading puzzles from Lichess…"
+NO_NEW = "No new puzzles"
+NO_NEW_TEXT = ("Lichess sent only puzzles you've already played here. Choose another theme or difficulty and "
+               "press Start puzzles.")
+LOAD_FAILED = "Couldn't load puzzles"
+TRY_AGAIN = "Press Start puzzles to try again."
+SESSION_DONE = "Session done"
+SESSION_ENDED = "Session ended"
+AGAIN_TEXT = "Press Enter for the same again, or choose another theme above."
+NEXT = "Next puzzle"
+FINISH = "Finish session"
+FOCUS_LABEL = "This week's focus"
+SOLVED_TITLE = "✓ Solved"
+MISSED_TITLE = "Missed"
+SKIPPED_TITLE = "Skipped"
+
+
+def focus_label(themes: list[str]) -> str:
+    """'This week's focus: Hanging piece, Trapped piece': the first line of the theme list."""
+    return f"{FOCUS_LABEL}: " + ", ".join(lichess.theme_name(t) for t in themes)
+
+
+def puzzle_heading(n: int, count: int) -> str:
+    return f"Puzzle {n} of {count}"
+
+
+def more_label(count: int) -> str:
+    return f"{count} more"
+
+
+def rating_text(rating: int | None) -> str:
+    """The puzzle's Lichess rating, as the locked puzzle shows it."""
+    return f"Puzzle rating {rating or '?'}"
+
+
+def solution_title(move: str) -> str:
+    return f"The solution: {move}"
+
+
+def result_title(kind: str, move: str = "") -> str:
+    """'✓ Solved: 5.Nxe5', 'Missed: 5...h6' or 'Skipped' (kind: 'solved', 'missed' or 'skipped')."""
+    title = {"solved": SOLVED_TITLE, "skipped": SKIPPED_TITLE}.get(kind, MISSED_TITLE)
+    return f"{title}: {move}" if move else title
+
+
+def session_label(s: Session, answered: bool) -> str:
+    """The session bar: 'Puzzles · puzzle 3 of 10 · 2 solved', or 'Puzzles · 2 of 10 done · 2 solved' once locked."""
+    solved = sum(1 for d in s.done if d[2])
+    if answered:
+        return f"{s.title} · {len(s.done)} of {s.count} done · {solved} solved"
+    return f"{s.title} · puzzle {min(len(s.done) + 1, s.count)} of {s.count} · {solved} solved"
+
+
+def session_summary(n: int, solved: int) -> str:
+    return f"{n} puzzles, {solved} solved."
+
+
+def rating_change(diffs: list[int]) -> str:
+    """' Lichess rating +12.' for a session's rated puzzles, '' when there are none."""
+    return f" Lichess rating {sum(diffs):+d}." if diffs else ""
+
+
 # ---------------------------------------------------------------------------------------------- solving
 
 class Solver:

@@ -3,6 +3,7 @@ package com.blunderprint.app.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -44,13 +45,21 @@ import com.blunderprint.app.Today
 import kotlin.math.max
 
 /**
- * The Today screen: the due work, the games line, the day's tasks (ticking one
- * calls [onTick]), the week's progress and the focus. [today] is null while loading.
+ * The Today screen: the hero box with Start training ([onStartTraining]), the games line, the day's tasks (ticking
+ * one calls [onTick]), the week's progress and the focus. The places bar at the bottom opens Train with [onTrain].
+ * [today] is null while loading.
  */
 @Composable
-fun TodayScreen(today: Today?, onTick: (id: Int, done: Boolean) -> Unit, onSettings: () -> Unit) {
+fun TodayScreen(
+    today: Today?,
+    onTick: (id: Int, done: Boolean) -> Unit,
+    onSettings: () -> Unit,
+    onStartTraining: () -> Unit,
+    onTrain: () -> Unit,
+) {
+    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
     LazyColumn(
-        modifier = Modifier.fillMaxSize().safeDrawingPadding(),
+        modifier = Modifier.weight(1f).fillMaxWidth(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -94,9 +103,10 @@ fun TodayScreen(today: Today?, onTick: (id: Int, done: Boolean) -> Unit, onSetti
             }
             item {
                 Card(background = AccentSoftColor, border = AccentLineColor) {
-                    Text(today.dueLine, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TextColor)
-                    Spacer(Modifier.height(4.dp))
-                    Text(today.minutesLine, fontSize = 13.sp, color = Text2Color)
+                    Text(today.heroTitle, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = TextColor)
+                    Text(today.heroLine, fontSize = 14.sp, color = Text2Color)
+                    Spacer(Modifier.height(6.dp))
+                    PrimaryButton(text = "Start training", onClick = onStartTraining)
                 }
             }
             if (today.gamesLine.isNotEmpty()) {
@@ -158,6 +168,8 @@ fun TodayScreen(today: Today?, onTick: (id: Int, done: Boolean) -> Unit, onSetti
                 }
             }
         }
+    }
+    PlacesBar(selected = Place.TODAY, onToday = {}, onTrain = onTrain)
     }
 }
 

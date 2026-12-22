@@ -1,38 +1,16 @@
 """Chess board widget: python-chess SVG rendering, click-click or drag to move."""
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 import chess
-import chess.svg
 from PySide6.QtCore import QByteArray, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QCursor, QPainter
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QMenu, QSizePolicy, QWidget
 
-# python-chess 2 draws any object with tail/head/color; colours are looked up as "arrow <name>".
-BEST_ARROW = "green"
-PLAYED_ARROW = "red"
-INFO_ARROW = "blue"
-SOUND_ARROW = "yellow"  # a move that gives nothing away but isn't the best
+from .. import board_svg
+from ..board_svg import BEST_ARROW, COLORS, INFO_ARROW, PLAYED_ARROW, SOUND_ARROW, Arrow
 
-COLORS = {
-    "square light": "#f0d9b5",
-    "square dark": "#b58863",
-    "square light lastmove": "#cdd26a",
-    "square dark lastmove": "#aaa23b",
-    "arrow green": "#0aac23d0",
-    "arrow red": "#dc3c3dc0",
-    "arrow blue": "#338cedb0",
-    "arrow yellow": "#e0a020c8",
-}
-
-
-@dataclass(frozen=True)
-class Arrow:
-    tail: int
-    head: int
-    color: str = INFO_ARROW
+__all__ = ["BEST_ARROW", "COLORS", "INFO_ARROW", "PLAYED_ARROW", "SOUND_ARROW", "Arrow", "BoardWidget"]
 
 
 class BoardWidget(QWidget):
@@ -109,21 +87,11 @@ class BoardWidget(QWidget):
     def _refresh(self) -> None:
         fill = dict(self.marks)
         if self.selected is not None:
-            fill[self.selected] = "#338ced90"
+            fill[self.selected] = board_svg.SELECTED_FILL
             for move in self.board.legal_moves:
                 if move.from_square == self.selected:
-                    fill[move.to_square] = "#338ced45"
-        check = self.board.king(self.board.turn) if self.board.is_check() else None
-        svg = chess.svg.board(
-            self.board,
-            orientation=self.orientation,
-            lastmove=self.lastmove,
-            check=check,
-            arrows=self.arrows,
-            fill=fill,
-            coordinates="inside",
-            colors=COLORS,
-        )
+                    fill[move.to_square] = board_svg.TARGET_FILL
+        svg = board_svg.svg(self.board, self.orientation, self.lastmove, self.arrows, fill)
         self._renderer.load(QByteArray(svg.encode("utf-8")))
         self.update()
 

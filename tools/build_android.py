@@ -5,7 +5,7 @@
     python tools/build_android.py --release       a release build, signed when the blunderprint* Gradle properties
                                                   are set (android/README.md)
 
-The build runs in a copy of android/ and src/ in a work folder outside the repo (default ~/Android/blunderprint):
+The build runs in a copy of android/, src/ and tools/ in a work folder outside the repo (default ~/Android/blunderprint):
 Windows' Controlled Folder Access stops Gradle (java.exe) writing inside Documents. Chaquopy copies the core from
 the copy's src/ into the app, so the layout of the two folders stays the repo's.
 
@@ -91,7 +91,8 @@ def main() -> int:
     work: Path = args.into.expanduser().resolve()
     if work == ROOT or ROOT in work.parents:
         sys.exit("The work folder must be outside the repo.")
-    changed = mirror(ROOT / "android", work / "android") + mirror(ROOT / "src", work / "src")
+    # tools/ too: the app's build runs tools/fetch_stockfish.py.
+    changed = sum(mirror(ROOT / part, work / part) for part in ("android", "src", "tools"))
     print(f"Work copy: {work} ({changed} file(s) changed)")
 
     sdk = android_home()

@@ -40,12 +40,13 @@ def moment(value: object) -> dt.datetime | None:
 def synced(last: dt.datetime | None, now: dt.datetime | None = None) -> str:
     if last is None:
         return "Not synced yet"
-    minutes = int(((now or dt.datetime.now()) - last).total_seconds() // 60)
+    now = now or dt.datetime.now()
+    minutes = int((now - last).total_seconds() // 60)
     if minutes < 1:
         return "Synced just now"
     if minutes < 60:
         return f"Synced {minutes} minute{'s' if minutes != 1 else ''} ago"
-    return f"Synced {when(last)}"
+    return f"Synced {when(last, now.date())}"
 
 
 def seen(t: dt.datetime | None, now: dt.datetime | None = None, today: dt.date | None = None) -> str:

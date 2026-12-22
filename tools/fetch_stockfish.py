@@ -2,7 +2,8 @@
 
     python tools/fetch_stockfish.py [--dest engines] [--platform windows-x86-64]
 
-The app finds it there when run from a source checkout, and tools/make_portable.py bundles it.
+The app finds it there when run from a source checkout, and tools/make_portable.py bundles it. The phone app's build
+fetches the android-arm64-universal one (android/app/build.gradle.kts) and ships it as libstockfish.so.
 Stockfish is GPLv3 (https://stockfishchess.org); its license is saved next to the binary.
 """
 from __future__ import annotations
@@ -28,6 +29,7 @@ SHA256 = {
     "linux-x86-64-universal": "9defc0d4e55d49c65a6d042f3e571a39fcea499ade6dbe741b53b8c65e03611f",
     "linux-arm64-universal": "fe26cfd1d9db4c8af3d21e24d9ff34cacb31c1f940085a7583da11796f2bac01",
     "macos-universal": "a1f0e3bcc5a6927a11fe6fc8e54a779754645f3c2bae2cf13420fd1957adaa77",
+    "android-arm64-universal": "ebb24051aa4a222b4daaf049b882ecf1163d370c128fe02316602643f4d5e426",
 }
 ROOT = Path(__file__).resolve().parent.parent
 
