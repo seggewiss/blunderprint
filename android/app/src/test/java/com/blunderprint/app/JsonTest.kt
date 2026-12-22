@@ -221,4 +221,171 @@ class JsonTest {
         assertEquals("Allowed a tactic", categories.categories[1])
         assertEquals("Hung a piece", categories.current)
     }
+
+    @Test
+    fun gamesScreenRowsFiltersAndWaitingLine() {
+        val list = parseGamesList(
+            """{"title": "Games", "filters": [{"id": "all", "label": "All games (5)", "selected": false},
+                                              {"id": "count", "label": "Games that count (3)", "selected": true}],
+                "query": "", "count_line": "5 games, 3 count for training, 2 don't",
+                "waiting_line": "1 game waits for analysis. The phone analyses them while it charges, or your PC does when it's on.",
+                "rows": [{"id": 7, "opponent": "mkrause (1790)", "result": "Win", "result_style": "good",
+                          "line2": "18 Dec · White · Rapid · Lichess", "line3": "Accuracy 84% · 1 ?? · 2 ?", "dimmed": false},
+                         {"id": 8, "opponent": "bob (1500)", "result": "Draw", "result_style": "muted",
+                          "line2": "17 Dec · Black · Blitz · PGN", "line3": "Not analysed · set your side", "dimmed": true}],
+                "empty": null}"""
+        )
+        assertNull(list.problem)
+        assertEquals(listOf("all", "count"), list.filters.map { it.id })
+        assertTrue(list.filters[1].selected)
+        assertEquals(2, list.rows.size)
+        assertEquals(
+            GameRow(7, "mkrause (1790)", "Win", "good", "18 Dec · White · Rapid · Lichess", "Accuracy 84% · 1 ?? · 2 ?", false),
+            list.rows[0],
+        )
+        assertTrue(list.rows[1].dimmed)
+        assertNull(list.empty)
+    }
+
+    @Test
+    fun gamesEmptyStateSyncAndErrors() {
+        val list = parseGamesList(
+            """{"title": "Games", "filters": [], "query": "", "count_line": "", "waiting_line": "", "rows": [],
+                "empty": {"heading": "No games yet", "text": "Sync games asks your backend for your newest games."}}"""
+        )
+        assertEquals("No games yet", list.empty!!.title)
+        assertTrue(list.rows.isEmpty())
+        assertEquals(Problem("error", "Something broke."), parseGamesList("""{"error": "error", "text": "Something broke."}""").problem)
+
+        val sync = parseGamesSync("""{"state": "ok", "toast": "Sync done: 2 new games, 5 already here."}""")
+        assertEquals("ok", sync.state)
+        assertEquals("Sync done: 2 new games, 5 already here.", sync.toast)
+        assertEquals("Can't reach your backend. Try again when you're online.",
+            parseGamesSync("""{"state": "offline", "toast": "Can't reach your backend. Try again when you're online."}""").toast)
+    }
+
+    @Test
+    fun gameActionsAndActionResults() {
+        val actions = parseGameActions(
+            """{"title": "qaplayer vs mkrause", "actions": [{"id": "open", "label": "Open"},
+                                                           {"id": "website", "label": "Open on website"}]}""",
+            7,
+        )
+        assertEquals(7, actions.id)
+        assertEquals(listOf("open", "website"), actions.actions.map { it.id })
+        assertEquals("Open on website", actions.actions[1].label)
+
+        val result = parseGameActionResult("""{"toast": "", "url": "https://lichess.org/abc", "pgn": ""}""")
+        assertEquals("https://lichess.org/abc", result.url)
+        assertEquals("", result.pgn)
+    }
+
+    @Test
+    fun notAnalysedGameHasNoGraph() {
+        val view = parseGameView(
+            """{"id": 7, "title": "qaplayer vs mkrause", "header": "qaplayer (1700) vs mkrause (1790) · 0-1",
+                "sub": "18 Dec · Rapid · Sicilian · not analysed yet", "analysed": false,
+                "board": {"svg": "<svg/>", "fen": "8/8/8/8/8/8/8/8 w - - 0 1", "flip": false, "legal": [], "promotion": "queen"},
+                "label": "Start position", "ply": 0, "last_ply": 62, "graph": null,
+                "detail": [["", "This game isn't analysed yet. "], ["b", "Analyse now"]],
+                "moves": [{"no": 1, "white": {"ply": 1, "san": "e4", "mark": "", "style": ""}, "black": null}],
+                "mistakes": [], "mistakes_empty": "Analyse the game to see your mistakes.", "notes": "",
+                "notes_hint": "Write down what you thought.", "hide_engine": false, "hidden_text": "",
+                "menu": [{"id": "share", "label": "Share PGN…"}, {"id": "flip", "label": "Flip board"}],
+                "analysing": false}"""
+        )
+        assertEquals(7, view.id)
+        assertFalse(view.analysed)
+        assertNull(view.graph)
+        assertTrue(view.board != null)
+        assertEquals("Start position", view.label)
+        assertNull(view.moves[0].black)
+        assertEquals("e4", view.moves[0].white!!.san)
+        assertEquals("Analyse the game to see your mistakes.", view.mistakesEmpty)
+        assertEquals(listOf("share", "flip"), view.menu.map { it.id })
+        assertEquals(Pair("b", "Analyse now"), view.detail[1])
+        assertNull(view.problem)
+    }
+
+    @Test
+    fun analysedGameHasGraphMarksAndMistakes() {
+        val view = parseGameView(
+            """{"id": 7, "title": "qaplayer vs mkrause", "header": "qaplayer (1700) vs mkrause (1790) · 0-1",
+                "sub": "18 Dec · Rapid · Sicilian · accuracy 61%", "analysed": true, "board": null,
+                "label": "14...Bxc3", "ply": 27, "last_ply": 62,
+                "graph": {"points": [48.5, 51.0, 47.2], "marks": [{"ply": 27, "style": "serious"}, {"ply": 3, "style": "warning"}]},
+                "detail": [["serious b", "Serious."]], "moves": [],
+                "mistakes": [{"ply": 27, "move": "14...Bxc3", "mark": "?", "style": "serious",
+                              "category": "Hung a piece", "better": "Nf3"}],
+                "mistakes_empty": "", "notes": "Thought it was safe.", "notes_hint": "Write down.",
+                "hide_engine": false, "hidden_text": "", "menu": [], "analysing": false}"""
+        )
+        assertTrue(view.analysed)
+        val graph = view.graph!!
+        assertEquals(3, graph.points.size)
+        assertEquals(51.0, graph.points[1].toDouble(), 0.001)
+        assertEquals(GraphMark(27, "serious"), graph.marks[0])
+        assertEquals(GameMistake(27, "14...Bxc3", "?", "serious", "Hung a piece", "Nf3"), view.mistakes[0])
+        assertEquals("Thought it was safe.", view.notes)
+        assertTrue(view.menu.isEmpty())
+    }
+
+    @Test
+    fun gameCategoriesAndNotesSaved() {
+        val categories = parseGameCategories(
+            """{"title": "Category (change it if wrong)",
+                "options": [{"id": "hung", "label": "Hung a piece", "selected": true},
+                            {"id": "tactic", "label": "Allowed a tactic", "selected": false}]}"""
+        )
+        assertEquals("Category (change it if wrong)", categories.title)
+        assertEquals(CategoryOption("hung", "Hung a piece", true), categories.options[0])
+        assertEquals("Allowed a tactic", categories.options[1].label)
+        assertEquals("Saved", parseSaved("""{"saved": "Saved"}"""))
+    }
+
+    @Test
+    fun planWithFocusDaysAndTicks() {
+        val plan = parsePlan(
+            """{"title": "Plan", "sub": "Your week · 300 min",
+                "focus": {"title": "Forks", "text": "Look for the knight check.",
+                          "action": {"kind": "drill", "label": "Practise · 3 cards", "arg": "Forks"}},
+                "days": [{"name": "Monday", "date": "2026-12-21", "today": false, "minutes_text": "60 min",
+                          "tasks": [{"id": 1, "title": "Forks", "line2": "Tactics · Look for checks",
+                                     "minutes_text": "20 min", "tickable": true, "done": true}]},
+                         {"name": "Tuesday", "date": "2026-12-22", "today": true, "minutes_text": "Rest day", "tasks": []}],
+                "footer": "Change your week on your PC: Plan › Week.", "toast": "Ticked off: Forks"}"""
+        )
+        assertNull(plan.problem)
+        val action = plan.focus!!.action!!
+        assertEquals("drill", action.kind)
+        assertEquals("Practise · 3 cards", action.label)
+        assertEquals(2, plan.days.size)
+        assertTrue(plan.days[1].today)
+        assertEquals("Rest day", plan.days[1].minutesText)
+        assertEquals(PlanTaskRow(1, "Forks", "Tactics · Look for checks", "20 min", true, true), plan.days[0].tasks[0])
+        assertEquals("Ticked off: Forks", plan.toast)
+    }
+
+    @Test
+    fun analysisSettingsAndRunAnswers() {
+        val settings = parseAnalysisSettings(
+            """{"enabled": true, "title": "Analyse games while charging",
+                "help": "Only games no device has analysed yet. Your PC analyses them too when it's on.",
+                "status": "Last: analysed 2 games at 03:14"}"""
+        )
+        assertTrue(settings.enabled)
+        assertEquals("Analyse games while charging", settings.title)
+        assertEquals("Last: analysed 2 games at 03:14", settings.status)
+
+        val run = parseAnalysisRun("""{"analysed": 2, "skipped": 1, "cards": 5, "status": "Last: analysed 2 games at 03:14"}""")
+        assertEquals(2, run.analysed)
+        assertEquals(1, run.skipped)
+        assertEquals(5, run.cards)
+    }
+
+    @Test
+    fun roundReportsNewGames() {
+        assertEquals(3, parseRound("""{"state": "ok", "message": "", "new_games": 3}""").newGames)
+        assertEquals(0, parseRound("""{"state": "ok", "message": ""}""").newGames)
+    }
 }

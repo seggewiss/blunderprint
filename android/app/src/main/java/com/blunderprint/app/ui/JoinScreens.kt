@@ -137,7 +137,7 @@ fun TypeScreen(error: String?, onBack: () -> Unit, onConnect: (address: String, 
 
 /** The text fields' colours from the design system. */
 @Composable
-private fun fieldColors() = OutlinedTextFieldDefaults.colors(
+internal fun fieldColors() = OutlinedTextFieldDefaults.colors(
     focusedTextColor = TextColor,
     unfocusedTextColor = TextColor,
     focusedContainerColor = SurfaceColor,

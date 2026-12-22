@@ -7,6 +7,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.CircularProgressIndicator
@@ -31,8 +32,11 @@ import com.blunderprint.app.ui.ConfirmDialog
 import com.blunderprint.app.ui.DownloadScreen
 import com.blunderprint.app.ui.DrillScreen
 import com.blunderprint.app.ui.EndgamesScreen
+import com.blunderprint.app.ui.GameScreen
+import com.blunderprint.app.ui.GamesScreen
 import com.blunderprint.app.ui.JoinScreen
 import com.blunderprint.app.ui.JoinVariant
+import com.blunderprint.app.ui.PlanScreen
 import com.blunderprint.app.ui.ProgressColor
 import com.blunderprint.app.ui.PuzzlesScreen
 import com.blunderprint.app.ui.SessionDoneScreen
@@ -40,6 +44,7 @@ import com.blunderprint.app.ui.SyncScreen
 import com.blunderprint.app.ui.TodayScreen
 import com.blunderprint.app.ui.TrainScreen
 import com.blunderprint.app.ui.TypeScreen
+import com.blunderprint.app.ui.openWebsite
 import com.blunderprint.app.ui.sharePgn
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
@@ -48,7 +53,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** The screens of the phone app. */
-private enum class Screen { JOIN, TYPE, DOWNLOADING, TODAY, SYNC, TRAIN, DRILL, PUZZLES, ENDGAMES, DONE }
+private enum class Screen { JOIN, TYPE, DOWNLOADING, TODAY, SYNC, TRAIN, DRILL, PUZZLES, ENDGAMES, DONE, GAMES, GAME, PLAN }
 
 /** The message shown when the code scanner can't start. */
 private const val SCANNER_FAILED = "The code scanner didn't start. Type the address and code instead."
@@ -97,9 +102,28 @@ class MainActivity : ComponentActivity() {
         var sessionDone by remember { mutableStateOf<SessionDone?>(null) }
         var moreLabel by remember { mutableStateOf("") }      // "5 more" on the Session done screen, "" if none
 
+        // Games: the list keeps its filter, search and scroll when a game is opened and left again.
+        var gamesList by remember { mutableStateOf<GamesList?>(null) }
+        var gamesShow by remember { mutableStateOf("count") }
+        var gamesQuery by remember { mutableStateOf("") }
+        val gamesScroll = rememberLazyListState()
+        var gamesSyncing by remember { mutableStateOf(false) }
+        var gamesToast by remember { mutableStateOf<String?>(null) }
+        var gameSheet by remember { mutableStateOf<GameActions?>(null) }  // the actions sheet of a long-pressed game
+        var game by remember { mutableStateOf<GameView?>(null) }
+        var gameProgress by remember { mutableStateOf<String?>(null) }    // the analysis's words while it runs
+        var gameError by remember { mutableStateOf<String?>(null) }       // why Analyse now failed
+        var fromPlan by remember { mutableStateOf(false) }                // the drill or puzzles came from the Plan
+        var gameCategories by remember { mutableStateOf<GameCategories?>(null) }
+        var gameSaved by remember { mutableStateOf("") }                  // the core's "Saved" after a note
+        var plan by remember { mutableStateOf<PlanView?>(null) }
+        var analysis by remember { mutableStateOf<AnalysisSettings?>(null) }
+
         // One sync round. If the backend dropped this phone, show the removed join screen and return false.
         suspend fun syncRound(): Boolean {
-            if (Core.syncRound().state != "removed") return true
+            val round = Core.syncRound()
+            if (round.newGames > 0) AnalysisWorker.scheduleIfEnabled(this@MainActivity)
+            if (round.state != "removed") return true
             joinVariant = JoinVariant.REMOVED
             screen = Screen.JOIN
             return false
@@ -131,6 +155,8 @@ class MainActivity : ComponentActivity() {
             when (screen) {
                 Screen.TODAY -> today = Core.today()
                 Screen.SYNC -> syncState = Core.syncScreen(false)
+                Screen.GAMES -> gamesList = Core.gamesScreen(gamesShow, gamesQuery)
+                Screen.PLAN -> plan = Core.planScreen()
                 else -> Unit
             }
         }
@@ -225,11 +251,13 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // Opens the free Drill: its first card, or the empty state.
-        suspend fun openDrill() {
+        // Opens the free Drill: its first card, or the empty state. [category] "" is every due card (Plan's focus
+        // passes its mistake kind).
+        suspend fun openDrill(category: String = "") {
             trainNotice = null
             drillTrain = false
-            drill = Core.drillStart(false)
+            fromPlan = false
+            drill = Core.drillStart(false, category)
             screen = Screen.DRILL
         }
 
@@ -260,6 +288,10 @@ class MainActivity : ComponentActivity() {
                 sessionDone = SessionDone(heading = "Session ended", summary = "", logged = message)
                 moreLabel = ""
                 screen = Screen.DONE
+            } else if (fromPlan) {
+                fromPlan = false
+                plan = Core.planScreen()
+                screen = Screen.PLAN
             } else {
                 trainNotice = message
                 screen = Screen.TRAIN
@@ -339,12 +371,117 @@ class MainActivity : ComponentActivity() {
             endgameMenu = Core.endgamesScreen()
         }
 
+        // Reloads the Games list with its filter and search.
+        suspend fun reloadGames() {
+            gamesList = Core.gamesScreen(gamesShow, gamesQuery)
+        }
+
+        // Opens a game (at its first mistake of yours, or at the start); its note and progress start empty.
+        suspend fun openGame(id: Int) {
+            gameSaved = ""
+            gameProgress = null
+            gameError = null
+            game = Core.gameOpen(id)
+            screen = Screen.GAME
+        }
+
+        // Sync games: the button says "Syncing…" meanwhile, then the core's toast, and the list is reloaded.
+        suspend fun syncGames() {
+            gamesSyncing = true
+            try {
+                val result = Core.gamesSync()
+                gamesToast = result.toast.takeIf { it.isNotEmpty() }
+                reloadGames()
+            } finally {
+                gamesSyncing = false
+            }
+        }
+
+        // An action of a game's actions sheet. "open" opens the game; the others show their toast, a website goes
+        // to the browser and a PGN to the share sheet. The list is reloaded after it.
+        suspend fun gameAction(id: Int, action: String) {
+            if (action == "open") {
+                openGame(id)
+                return
+            }
+            val result = Core.gameAction(id, action)
+            gamesToast = result.toast.takeIf { it.isNotEmpty() }
+            if (result.url.isNotEmpty()) openWebsite(this@MainActivity, result.url)
+            if (result.pgn.isNotEmpty()) sharePgn(this@MainActivity, "Blunderprint game", result.pgn)
+            reloadGames()
+        }
+
+        // Analyses the open game on the phone now. Its progress words show under the detail until it's done.
+        // When the engine fails, its words stay there instead (until the game is opened again).
+        suspend fun analyseGame() {
+            gameProgress = "Analysing…"
+            gameError = null
+            try {
+                val (view, error) = Core.gameAnalyse { text -> gameProgress = text }
+                game = view
+                gameError = error.ifEmpty { null }
+            } finally {
+                gameProgress = null
+            }
+        }
+
+        // The overflow menu of the open game: Share PGN, Open on website, Analyse again, Flip board.
+        suspend fun gameMenu(id: String) {
+            val current = game ?: return
+            when (id) {
+                "share" -> {
+                    val pgn = Core.gamePgn()
+                    sharePgn(this@MainActivity, pgn.name, pgn.pgn)
+                }
+                "website" -> {
+                    val result = Core.gameAction(current.id, "website")
+                    if (result.url.isNotEmpty()) openWebsite(this@MainActivity, result.url)
+                }
+                "analyse" -> analyseGame()
+                "flip" -> game = Core.gameFlip()
+            }
+        }
+
+        // A focus button of the Plan: "drill" starts the Drill on that mistake kind, "puzzles" the puzzles on the theme.
+        // Back from either returns to the Plan.
+        suspend fun planFocus(action: PlanAction) {
+            when (action.kind) {
+                "drill" -> {
+                    openDrill(action.arg)
+                    fromPlan = true
+                }
+                "puzzles" -> {
+                    fromPlan = true
+                    screen = Screen.PUZZLES
+                    loadPuzzles(action.arg, "", false)
+                }
+            }
+        }
+
+        // Ticking a task of the Plan saves it, and asks for a sync soon.
+        suspend fun tickPlan(id: Int, date: String, done: Boolean) {
+            plan = Core.planTick(id, date, done)
+            answered()
+        }
+
+        // The Analysis switch: the setting is saved, and the background analysis is scheduled or cancelled with it.
+        suspend fun setAnalysis(on: Boolean) {
+            analysis = Core.analysisEnable(on)
+            if (on) AnalysisWorker.schedule(this@MainActivity) else AnalysisWorker.cancel(this@MainActivity)
+        }
+
+        // Back from the puzzles' setup: to the Plan when its focus button opened them, else to Train.
+        fun puzzlesBack() {
+            screen = if (fromPlan) Screen.PLAN else Screen.TRAIN
+            fromPlan = false
+        }
+
         // Android back: the same as the top bar's button of the screen.
         fun trainBack() {
             when (screen) {
                 Screen.TRAIN -> screen = Screen.TODAY
                 Screen.DRILL -> scope.launch { leaveDrill() }
-                Screen.PUZZLES -> if (puzzle == null) screen = Screen.TRAIN else scope.launch { endPuzzles() }
+                Screen.PUZZLES -> if (puzzle == null) puzzlesBack() else scope.launch { endPuzzles() }
                 Screen.ENDGAMES -> if (endgame == null) screen = Screen.TRAIN else scope.launch { leaveEndgame() }
                 Screen.DONE -> backToToday()
                 else -> Unit
@@ -376,7 +513,10 @@ class MainActivity : ComponentActivity() {
                 Screen.SYNC -> {
                     syncState = Core.syncScreen(false)  // at once, from what's here
                     syncState = Core.syncScreen(true)   // then with the backend's devices and numbers
+                    analysis = Core.analysisSettings()
                 }
+                Screen.GAMES -> reloadGames()
+                Screen.PLAN -> plan = Core.planScreen()
                 else -> Unit
             }
         }
@@ -405,7 +545,8 @@ class MainActivity : ComponentActivity() {
         }
 
         // The screen stays on while a card, puzzle or endgame is shown.
-        val keepOn = screen == Screen.DRILL || screen == Screen.PUZZLES || screen == Screen.ENDGAMES
+        val keepOn = screen == Screen.DRILL || screen == Screen.PUZZLES || screen == Screen.ENDGAMES ||
+            gameProgress != null
         DisposableEffect(keepOn) {
             if (keepOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             onDispose { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
@@ -450,13 +591,17 @@ class MainActivity : ComponentActivity() {
                     onSettings = { screen = Screen.SYNC },
                     onStartTraining = { scope.launch { startTraining() } },
                     onTrain = { screen = Screen.TRAIN },
+                    onGames = { screen = Screen.GAMES },
+                    onPlan = { screen = Screen.PLAN },
                 )
                 Screen.SYNC -> SyncScreen(
                     screen = syncState,
+                    analysis = analysis,
                     onBack = { screen = Screen.TODAY },
                     onSyncNow = { syncNow() },
                     onRemove = { removing = it },
                     onStop = { confirmStop = true },
+                    onAnalysis = { on -> scope.launch { setAnalysis(on) } },
                 )
                 Screen.TRAIN -> TrainScreen(
                     menu = trainMenu,
@@ -465,6 +610,8 @@ class MainActivity : ComponentActivity() {
                     onPuzzles = { openPuzzleSetup() },
                     onEndgames = { openEndgames() },
                     onToday = { screen = Screen.TODAY },
+                    onGames = { screen = Screen.GAMES },
+                    onPlan = { screen = Screen.PLAN },
                 )
                 Screen.DRILL -> DrillScreen(
                     view = drill,
@@ -492,7 +639,7 @@ class MainActivity : ComponentActivity() {
                     setup = puzzleSetup,
                     loading = puzzleLoading,
                     view = puzzle,
-                    onBack = { screen = Screen.TRAIN },
+                    onBack = { puzzlesBack() },
                     onStart = { theme, difficulty -> scope.launch { loadPuzzles(theme, difficulty, false) } },
                     onEnd = { scope.launch { endPuzzles() } },
                     onMove = { uci -> scope.launch { applyPuzzle(Core.puzzlesMove(uci)); answered() } },
@@ -527,6 +674,73 @@ class MainActivity : ComponentActivity() {
                     onAgain = { scope.launch { endgame = Core.endgamesAgain(); answered() } },
                     onNext = { scope.launch { endgame = Core.endgamesNext(); answered() } },
                 )
+                Screen.GAMES -> GamesScreen(
+                    list = gamesList,
+                    query = gamesQuery,
+                    syncing = gamesSyncing,
+                    toast = gamesToast,
+                    actions = gameSheet,
+                    listState = gamesScroll,
+                    onShow = { show ->
+                        gamesShow = show
+                        scope.launch { reloadGames() }
+                    },
+                    onQuery = { text ->
+                        gamesQuery = text
+                        scope.launch { reloadGames() }
+                    },
+                    onSync = { scope.launch { syncGames() } },
+                    onOpen = { id -> scope.launch { openGame(id) } },
+                    onActions = { id -> scope.launch { gameSheet = Core.gameActions(id) } },
+                    onAction = { action ->
+                        val sheet = gameSheet
+                        gameSheet = null
+                        if (sheet != null) scope.launch { gameAction(sheet.id, action) }
+                    },
+                    onDismissActions = { gameSheet = null },
+                    onToastShown = { gamesToast = null },
+                    onToday = { screen = Screen.TODAY },
+                    onTrain = { screen = Screen.TRAIN },
+                    onPlan = { screen = Screen.PLAN },
+                )
+                Screen.GAME -> GameScreen(
+                    view = game,
+                    progress = gameProgress,
+                    error = gameError,
+                    categories = gameCategories,
+                    saved = gameSaved,
+                    onBack = {
+                        game = null
+                        gameCategories = null
+                        screen = Screen.GAMES
+                    },
+                    onMenu = { id -> scope.launch { gameMenu(id) } },
+                    onStep = { delta -> scope.launch { game = Core.gameStep(delta) } },
+                    onGoto = { ply -> scope.launch { game = Core.gameGoto(ply) } },
+                    onAnalyse = { scope.launch { analyseGame() } },
+                    onHideEngine = { on -> scope.launch { game = Core.gameHideEngine(on) } },
+                    onOpenCategories = { ply ->
+                        scope.launch {
+                            gameCategories = null
+                            gameCategories = Core.gameCategories(ply)
+                        }
+                    },
+                    onCategory = { ply, category ->
+                        scope.launch {
+                            gameCategories = null
+                            game = Core.gameSetCategory(ply, category)
+                        }
+                    },
+                    onNotes = { text -> scope.launch { gameSaved = Core.gameNotes(text) } },
+                )
+                Screen.PLAN -> PlanScreen(
+                    plan = plan,
+                    onFocus = { action -> scope.launch { planFocus(action) } },
+                    onTick = { id, date, done -> scope.launch { tickPlan(id, date, done) } },
+                    onToday = { screen = Screen.TODAY },
+                    onTrain = { screen = Screen.TRAIN },
+                    onGames = { screen = Screen.GAMES },
+                )
                 Screen.DONE -> sessionDone?.let { finished ->
                     SessionDoneScreen(
                         done = finished,
@@ -540,6 +754,16 @@ class MainActivity : ComponentActivity() {
             BackHandler(enabled = screen == Screen.TYPE || screen == Screen.SYNC) {
                 if (screen == Screen.TYPE) joinError = null
                 screen = if (screen == Screen.TYPE) Screen.JOIN else Screen.TODAY
+            }
+
+            BackHandler(enabled = screen == Screen.GAMES || screen == Screen.GAME || screen == Screen.PLAN) {
+                if (screen == Screen.GAME) {
+                    game = null
+                    gameCategories = null
+                    screen = Screen.GAMES
+                } else {
+                    screen = Screen.TODAY
+                }
             }
 
             BackHandler(

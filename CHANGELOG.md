@@ -8,6 +8,8 @@ All notable changes to Blunderprint are listed here. The format follows
 
 ### Added
 
+- Games, Plan and analysis on your phone: your games with their board, graph, mistakes and notes; this week's plan
+  to tick off; and games analysed while the phone charges.
 - Blunderprint on your phone, first version (`android/`): add the phone once by scanning a code from the desktop, and
   it downloads your library and shows Today: what's due, new games, your day's tasks to tick off, the week and this
   week's focus. It syncs when it opens, every 15 minutes and soon after a change.

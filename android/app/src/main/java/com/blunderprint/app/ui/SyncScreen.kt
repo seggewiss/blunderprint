@@ -1,5 +1,10 @@
 package com.blunderprint.app.ui
 
+import android.Manifest
+import android.content.Context
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,28 +19,35 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.blunderprint.app.AnalysisSettings
 import com.blunderprint.app.Device
 import com.blunderprint.app.SyncScreen as SyncState
 
 /**
- * The Sync and devices screen: the sync state, the devices on the backend, and
- * stopping sync on this phone. [screen] is null while loading. The remove and stop
+ * The Sync and devices screen: the sync state, the Analysis switch ([analysis], null while loading), the devices on
+ * the backend, and stopping sync on this phone. [screen] is null while loading. The remove and stop
  * confirmations are shown by the caller.
  */
 @Composable
 fun SyncScreen(
     screen: SyncState?,
+    analysis: AnalysisSettings?,
     onBack: () -> Unit,
     onSyncNow: () -> Unit,
     onRemove: (Device) -> Unit,
     onStop: () -> Unit,
+    onAnalysis: (Boolean) -> Unit,
 ) {
     Column(
         Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp),
@@ -87,6 +99,10 @@ fun SyncScreen(
                     }
                     Text(screen.library, fontSize = 13.sp, color = Text2Color, modifier = Modifier.padding(top = 4.dp))
                 }
+                analysis?.let { settings ->
+                    SectionLabel("Analysis")
+                    AnalysisCard(settings = settings, onToggle = onAnalysis)
+                }
                 SectionLabel("Devices")
                 Card {
                     screen.devices.forEach { device ->
@@ -120,5 +136,45 @@ fun SyncScreen(
             onClick = onStop,
             danger = true,
         )
+    }
+}
+
+/**
+ * The Analysis card: the switch that analyses games while the phone charges, with its help and status lines.
+ * The notification permission is asked once, when the card first shows or the switch goes on; analysis still runs
+ * if it is refused.
+ */
+@Composable
+private fun AnalysisCard(settings: AnalysisSettings, onToggle: (Boolean) -> Unit) {
+    val context = LocalContext.current
+    val preferences = context.getSharedPreferences("analysis", Context.MODE_PRIVATE)
+    val askPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    fun askOnce() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (preferences.getBoolean("asked_notifications", false)) return
+        preferences.edit().putBoolean("asked_notifications", true).apply()
+        askPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+    LaunchedEffect(Unit) { askOnce() }
+
+    Card {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(settings.title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = TextColor)
+                Text(settings.help, fontSize = 13.sp, color = Text2Color)
+                Text(settings.status, fontSize = 13.sp, color = Text2Color)
+            }
+            Switch(
+                checked = settings.enabled,
+                onCheckedChange = { on ->
+                    if (on) askOnce()
+                    onToggle(on)
+                },
+            )
+        }
     }
 }

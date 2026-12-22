@@ -39,11 +39,16 @@ def use_engine(path: str | None) -> None:
     _engine_path = path or None
 
 
+def engine_path() -> str | None:
+    """The phone's Stockfish, or one found on this computer (tests, the desktop)."""
+    return _engine_path or analysis.find_engine()
+
+
 def engine() -> chess.engine.SimpleEngine:
     """Stockfish, started on first use and kept. Raises RuntimeError when the phone has none."""
     global _engine
     if _engine is None:
-        path = _engine_path or analysis.find_engine()
+        path = engine_path()
         if not path:
             raise RuntimeError("No chess engine found.")
         _engine = analysis.open_engine(path)

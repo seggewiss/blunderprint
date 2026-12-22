@@ -19,7 +19,9 @@ import java.util.concurrent.TimeUnit
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         if (Core.state().connected) {
-            if (Core.syncRound().state == "removed") cancel(applicationContext)
+            val round = Core.syncRound()
+            if (round.state == "removed") cancel(applicationContext)
+            else if (round.newGames > 0) AnalysisWorker.scheduleIfEnabled(applicationContext)
         }
         // A failed round is not retried now: the next period tries again.
         return Result.success()

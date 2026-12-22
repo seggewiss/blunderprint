@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -31,6 +32,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -41,8 +43,8 @@ import com.blunderprint.app.Spans
 import com.blunderprint.app.Turn
 import com.blunderprint.app.Verdict
 
-/** The two places of the bar at the bottom of Today and Train. */
-enum class Place { TODAY, TRAIN }
+/** The four places of the bar at the bottom of Today, Train, Games and Plan. */
+enum class Place { TODAY, TRAIN, GAMES, PLAN }
 
 /**
  * The top line of a session: [text] (the counter, or the screen's name), then × ([close] true, "Leave the session")
@@ -191,9 +193,15 @@ fun CategoryBox(category: Category) {
     }
 }
 
-/** The bar of places at the bottom of Today and Train. [selected] is the place shown. */
+/** The bar of places at the bottom of Today, Train, Games and Plan. [selected] is the place shown. */
 @Composable
-fun PlacesBar(selected: Place, onToday: () -> Unit, onTrain: () -> Unit) {
+fun PlacesBar(
+    selected: Place,
+    onToday: () -> Unit,
+    onTrain: () -> Unit,
+    onGames: () -> Unit,
+    onPlan: () -> Unit,
+) {
     Column(Modifier.fillMaxWidth().background(SurfaceColor)) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(LineColor)) {}
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp)) {
@@ -209,6 +217,20 @@ fun PlacesBar(selected: Place, onToday: () -> Unit, onTrain: () -> Unit) {
                 icon = R.drawable.ic_train,
                 selected = selected == Place.TRAIN,
                 onClick = onTrain,
+                modifier = Modifier.weight(1f),
+            )
+            PlaceItem(
+                label = "Games",
+                icon = R.drawable.ic_games,
+                selected = selected == Place.GAMES,
+                onClick = onGames,
+                modifier = Modifier.weight(1f),
+            )
+            PlaceItem(
+                label = "Plan",
+                icon = R.drawable.ic_plan,
+                selected = selected == Place.PLAN,
+                onClick = onPlan,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -236,7 +258,7 @@ internal fun spansText(spans: Spans): AnnotatedString = buildAnnotatedString {
 }
 
 /** The colour of one style word, or null for a word that is not a colour. */
-private fun styleColor(word: String): Color? = when (word) {
+internal fun styleColor(word: String): Color? = when (word) {
     "good" -> GoodTextColor
     "warning" -> WarningTextColor
     "serious" -> Color(0xFFF18A59)
@@ -260,22 +282,25 @@ private fun lineText(solution: Solution): AnnotatedString = buildAnnotatedString
 
 /** One half of the "The move" / "Your move" control. */
 @Composable
-private fun Segment(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier) {
+internal fun Segment(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier) {
     val shape = RoundedCornerShape(6.dp)
     Box(
         modifier
-            .height(40.dp)
+            .heightIn(min = 40.dp)
             .clip(shape)
             .background(if (selected) AccentChipColor else SurfaceColor)
             .border(1.dp, if (selected) AccentLineColor else BorderColor, shape)
-            .clickable(role = Role.Button, onClick = onClick),
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center,
     ) {
+        // A long label (Games that don't (3)) takes two lines; the segment grows with it instead of cutting it off.
         Text(
             label,
             fontSize = 13.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             color = TextColor,
+            textAlign = TextAlign.Center,
         )
     }
 }
@@ -299,7 +324,7 @@ private fun StepButton(icon: Int, label: String, onClick: () -> Unit) {
 
 /** The pill of a category: accent text on the accent chip. */
 @Composable
-private fun Pill(text: String) {
+internal fun Pill(text: String) {
     val shape = RoundedCornerShape(11.dp)
     Box(
         Modifier
