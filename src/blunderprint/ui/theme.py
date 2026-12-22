@@ -1,6 +1,8 @@
 """Dark theme. Chart colours are the validated dark-mode steps of the reference palette."""
 from __future__ import annotations
 
+import html
+
 from PySide6.QtGui import QColor, QFont, QPalette
 from PySide6.QtWidgets import QApplication
 
@@ -146,6 +148,23 @@ QSplitter::handle {{ background: {PAGE}; }}
 QMenu {{ background: {SURFACE_2}; border: 1px solid #333; }}
 QMenu::item:selected {{ background: {ACCENT}; }}
 """
+
+
+SPAN_COLOR = {"good": GOOD_TEXT, "warning": WARNING, "serious": SERIOUS, "critical": CRITICAL, "muted": TEXT_2,
+              "accent": ACCENT}
+
+
+def spans_html(spans) -> str:
+    """Styled text from the core (phone.spans: [style, text] pairs) as rich text, in this theme's colours."""
+    out = []
+    for style, text in spans:
+        words = style.split()
+        piece = html.escape(text).replace("\n", "<br>")
+        if "b" in words:
+            piece = f"<b>{piece}</b>"
+        color = next((SPAN_COLOR[w] for w in words if w in SPAN_COLOR), None)
+        out.append(f"<span style='color:{color}'>{piece}</span>" if color else piece)
+    return "".join(out)
 
 
 def apply(app: QApplication) -> None:

@@ -10,13 +10,12 @@ import sqlite3
 from collections.abc import Callable
 from typing import Protocol
 
-from . import coach, db, plan, scope, secret, stats, sync, sync_words
+from . import coach, db, phone, plan, scope, secret, stats, sync, sync_words, training
 
 HERE = "phone"
 EVERY = 15                 # minutes between sync rounds on the phone
 REMOVED = "sync_removed"   # device-local settings: not in sync.SYNCED_SETTINGS
 STATE, MESSAGE = "sync_state", "sync_message"
-TRAIN_PUZZLES = 5          # as Train 10 min: five puzzles on this week's theme
 
 JOIN_ERRORS = {  # the limit's words name the time, so _words makes them when used
     "not_ours": "This isn't a Blunderprint code. Scan the one in Settings › Sync and devices on your PC.",
@@ -155,11 +154,12 @@ def _today() -> dict:
         cat = f[0] if f else "Hung a piece"
         focus_title, advice, _theme = plan.FOCUS[cat]
         focus_text = _first_sentence(advice)
+    hero_title, hero_line = training.hero(con)
     return {
         "date": f"{day:%a} {day.day} {day:%b}",
-        "due_line": (f"Due today: {n} drill card{_s(n)}, {TRAIN_PUZZLES} puzzles" if n > 0 else
-                     f"No drill cards due today: {TRAIN_PUZZLES} puzzles on this week's theme"),
-        "minutes_line": f"About {round(n * 0.75 + TRAIN_PUZZLES)} minutes.",
+        "hero_title": hero_title,
+        "hero_line": hero_line,
+        "due": n,
         "games_line": (f"{len(fresh)} new game{_s(len(fresh))} since yesterday, from {sync_words.sources_text(names)}."
                        if fresh else ""),
         "tasks": tasks,
@@ -173,11 +173,13 @@ def _today() -> dict:
 
 
 @_answer
-def start(data_dir: str, store: object | None = None) -> dict:
-    """At app start: the data folder, the keystore for the secrets, and the change log again while connected."""
+def start(data_dir: str, store: object | None = None, engine_path: str | None = None) -> dict:
+    """At app start: the data folder, the keystore for the secrets, the app's Stockfish, and the change log again
+    while connected."""
     os.environ["BLUNDERPRINT_DATA"] = data_dir
     if store is not None:
         secret.use_store(store)
+    phone.use_engine(engine_path)
     sync.resume(db.db())
     return _state()
 

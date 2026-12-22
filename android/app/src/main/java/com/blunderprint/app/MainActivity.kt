@@ -1,6 +1,7 @@
 package com.blunderprint.app
 
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -28,19 +29,26 @@ import com.blunderprint.app.ui.BackgroundColor
 import com.blunderprint.app.ui.BlunderprintTheme
 import com.blunderprint.app.ui.ConfirmDialog
 import com.blunderprint.app.ui.DownloadScreen
+import com.blunderprint.app.ui.DrillScreen
+import com.blunderprint.app.ui.EndgamesScreen
 import com.blunderprint.app.ui.JoinScreen
 import com.blunderprint.app.ui.JoinVariant
 import com.blunderprint.app.ui.ProgressColor
+import com.blunderprint.app.ui.PuzzlesScreen
+import com.blunderprint.app.ui.SessionDoneScreen
 import com.blunderprint.app.ui.SyncScreen
 import com.blunderprint.app.ui.TodayScreen
+import com.blunderprint.app.ui.TrainScreen
 import com.blunderprint.app.ui.TypeScreen
+import com.blunderprint.app.ui.sharePgn
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** The screens of the phone app. */
-private enum class Screen { JOIN, TYPE, DOWNLOADING, TODAY, SYNC }
+private enum class Screen { JOIN, TYPE, DOWNLOADING, TODAY, SYNC, TRAIN, DRILL, PUZZLES, ENDGAMES, DONE }
 
 /** The message shown when the code scanner can't start. */
 private const val SCANNER_FAILED = "The code scanner didn't start. Type the address and code instead."
@@ -58,6 +66,7 @@ class MainActivity : ComponentActivity() {
     private fun App() {
         val scope = rememberCoroutineScope()
         val lifecycle = LocalLifecycleOwner.current.lifecycle
+        val window = this@MainActivity.window
         // null until the first load has said which screen to show
         var screen by remember { mutableStateOf<Screen?>(null) }
         var joinVariant by remember { mutableStateOf(JoinVariant.FIRST) }
@@ -68,6 +77,25 @@ class MainActivity : ComponentActivity() {
         var syncState by remember { mutableStateOf<SyncState?>(null) }
         var removing by remember { mutableStateOf<Device?>(null) }
         var confirmStop by remember { mutableStateOf(false) }
+
+        // Train: the Drill, the Puzzles and the Endgames. Only one session of each runs at a time.
+        var trainMenu by remember { mutableStateOf<TrainMenu?>(null) }
+        var trainNotice by remember { mutableStateOf<String?>(null) }
+        var drill by remember { mutableStateOf<DrillView?>(null) }
+        var drillChecking by remember { mutableStateOf(false) }
+        var drillTrain by remember { mutableStateOf(false) }  // the drill is Train 10 min's
+        var drillSummary by remember { mutableStateOf("") }   // Train 10 min: the drill's "8 cards, 6 solved"
+        var drillLogged by remember { mutableStateOf("") }
+        var categories by remember { mutableStateOf<Categories?>(null) }
+        var puzzleSetup by remember { mutableStateOf<PuzzlesSetup?>(null) }
+        var puzzleLoading by remember { mutableStateOf(false) }
+        var puzzle by remember { mutableStateOf<PuzzleView?>(null) }
+        var puzzleTrain by remember { mutableStateOf(false) }  // the puzzles are Train 10 min's
+        var endgameMenu by remember { mutableStateOf<EndgamesMenu?>(null) }
+        var endgameMessage by remember { mutableStateOf<String?>(null) }
+        var endgame by remember { mutableStateOf<EndgameView?>(null) }
+        var sessionDone by remember { mutableStateOf<SessionDone?>(null) }
+        var moreLabel by remember { mutableStateOf("") }      // "5 more" on the Session done screen, "" if none
 
         // One sync round. If the backend dropped this phone, show the removed join screen and return false.
         suspend fun syncRound(): Boolean {
@@ -147,6 +175,182 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        // An answer, attempt or finished session is written to the phone's log: a sync round soon.
+        fun answered() = SyncWorker.soon(this@MainActivity)
+
+        // The Session done screen. Train 10 min joins the drill's summary and the puzzles' with " · ".
+        fun showDone(heading: String, summary: String, logged: String, more: String) {
+            val parts = if (puzzleTrain) listOf(drillSummary, summary) else listOf(summary)
+            sessionDone = SessionDone(
+                heading = heading,
+                summary = parts.filter { it.isNotEmpty() }.joinToString(" · "),
+                logged = logged.ifEmpty { drillLogged },
+            )
+            moreLabel = if (puzzleTrain) "" else more
+            screen = Screen.DONE
+        }
+
+        // A puzzle answer: a finished session goes to the Session done screen, anything else is shown.
+        fun applyPuzzle(view: PuzzleView) {
+            if (view.state == "done") {
+                puzzle = null
+                showDone(view.heading, view.summary, view.logged, view.moreLabel)
+            } else {
+                puzzle = view
+            }
+        }
+
+        // Back to Today from the Session done screen: the Train 10 min session is over.
+        fun backToToday() {
+            sessionDone = null
+            drillSummary = ""
+            drillLogged = ""
+            puzzleTrain = false
+            moreLabel = ""
+            screen = Screen.TODAY
+        }
+
+        // Starts a puzzle session; [train] is Train 10 min's five on this week's focus.
+        suspend fun loadPuzzles(theme: String, difficulty: String, train: Boolean) {
+            puzzleLoading = true
+            try {
+                puzzleTrain = train
+                if (!train) {
+                    drillSummary = ""
+                    drillLogged = ""
+                }
+                applyPuzzle(Core.puzzlesStart(theme, difficulty, train))
+            } finally {
+                puzzleLoading = false
+            }
+        }
+
+        // Opens the free Drill: its first card, or the empty state.
+        suspend fun openDrill() {
+            trainNotice = null
+            drillTrain = false
+            drill = Core.drillStart(false)
+            screen = Screen.DRILL
+        }
+
+        // Train 10 min: the drill's due cards first; with none, straight to the puzzles.
+        suspend fun startTraining() {
+            trainNotice = null
+            drillTrain = true
+            drillSummary = ""
+            drillLogged = ""
+            val view = Core.drillStart(true)
+            if (view.next == "puzzles") {
+                screen = Screen.PUZZLES
+                loadPuzzles("", "", true)
+            } else {
+                drill = view
+                screen = Screen.DRILL
+            }
+        }
+
+        // Leaves the drill (×, or back). Train 10 min ends with its words on the Session done screen; the free
+        // Drill goes back to Train with what it logged.
+        suspend fun leaveDrill() {
+            val message = Core.drillLeave()
+            answered()
+            drill = null
+            if (drillTrain) {
+                drillTrain = false
+                sessionDone = SessionDone(heading = "Session ended", summary = "", logged = message)
+                moreLabel = ""
+                screen = Screen.DONE
+            } else {
+                trainNotice = message
+                screen = Screen.TRAIN
+            }
+        }
+
+        // Next card. After the last card of Train 10 min the drill's summary is kept and the puzzles start.
+        suspend fun nextCard() {
+            val view = Core.drillNext()
+            answered()
+            if (view.next == "puzzles") {
+                drillSummary = view.summary
+                drillLogged = view.logged
+                drill = null
+                screen = Screen.PUZZLES
+                loadPuzzles("", "", true)
+            } else {
+                drill = view
+            }
+        }
+
+        // One move of the drill. "Checking your move…" shows while Stockfish judges it.
+        suspend fun moveDrill(uci: String) {
+            drillChecking = true
+            try {
+                drill = Core.drillMove(uci)
+            } finally {
+                drillChecking = false
+            }
+            answered()
+        }
+
+        // × on the puzzles: the session ends with its words.
+        suspend fun endPuzzles() {
+            val more = puzzle?.moreLabel.orEmpty()
+            val finished = Core.puzzlesEnd()
+            answered()
+            puzzle = null
+            showDone(finished.heading, finished.summary, finished.logged, more)
+        }
+
+        // "5 more": the same kind of session again, from the Session done screen.
+        suspend fun morePuzzles() {
+            sessionDone = null
+            puzzleTrain = false
+            screen = Screen.PUZZLES
+            applyPuzzle(Core.puzzlesMore())
+        }
+
+        // Opens the Puzzles setup from Train.
+        fun openPuzzleSetup() {
+            trainNotice = null
+            puzzle = null
+            puzzleTrain = false
+            screen = Screen.PUZZLES
+        }
+
+        // Opens the Endgames list from Train.
+        fun openEndgames() {
+            trainNotice = null
+            endgame = null
+            endgameMessage = null
+            screen = Screen.ENDGAMES
+        }
+
+        // Done for today on the Endgames: the log's words show on the list.
+        suspend fun finishEndgamesDay() {
+            endgameMessage = Core.endgamesDone()
+            endgame = null
+            endgameMenu = Core.endgamesScreen()
+            answered()
+        }
+
+        // Leaves a position being played, back to the list of topics.
+        suspend fun leaveEndgame() {
+            endgame = null
+            endgameMenu = Core.endgamesScreen()
+        }
+
+        // Android back: the same as the top bar's button of the screen.
+        fun trainBack() {
+            when (screen) {
+                Screen.TRAIN -> screen = Screen.TODAY
+                Screen.DRILL -> scope.launch { leaveDrill() }
+                Screen.PUZZLES -> if (puzzle == null) screen = Screen.TRAIN else scope.launch { endPuzzles() }
+                Screen.ENDGAMES -> if (endgame == null) screen = Screen.TRAIN else scope.launch { leaveEndgame() }
+                Screen.DONE -> backToToday()
+                else -> Unit
+            }
+        }
+
         LaunchedEffect(Unit) {
             val state = Core.state()
             if (state.connected) {
@@ -166,12 +370,45 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(screen) {
             when (screen) {
                 Screen.TODAY -> today = Core.today()
+                Screen.TRAIN -> trainMenu = Core.trainScreen()
+                Screen.PUZZLES -> puzzleSetup = Core.puzzlesScreen()
+                Screen.ENDGAMES -> endgameMenu = Core.endgamesScreen()
                 Screen.SYNC -> {
                     syncState = Core.syncScreen(false)  // at once, from what's here
                     syncState = Core.syncScreen(true)   // then with the backend's devices and numbers
                 }
                 else -> Unit
             }
+        }
+
+        // A drill, puzzle or endgame answer that says "then": the core's next move comes after its delay.
+        LaunchedEffect(drill) {
+            val view = drill ?: return@LaunchedEffect
+            if (view.thenContinue) {
+                delay(view.delayMs)
+                drill = Core.drillContinue()
+            }
+        }
+        LaunchedEffect(puzzle) {
+            val view = puzzle ?: return@LaunchedEffect
+            if (view.thenContinue) {
+                delay(view.delayMs)
+                applyPuzzle(Core.puzzlesContinue())
+            }
+        }
+        LaunchedEffect(endgame) {
+            val view = endgame ?: return@LaunchedEffect
+            if (view.thenContinue) {
+                delay(view.delayMs)
+                endgame = Core.endgamesContinue()
+            }
+        }
+
+        // The screen stays on while a card, puzzle or endgame is shown.
+        val keepOn = screen == Screen.DRILL || screen == Screen.PUZZLES || screen == Screen.ENDGAMES
+        DisposableEffect(keepOn) {
+            if (keepOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            onDispose { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
         }
 
         DisposableEffect(lifecycle) {
@@ -211,6 +448,8 @@ class MainActivity : ComponentActivity() {
                     today = today,
                     onTick = { id, isDone -> tick(id, isDone) },
                     onSettings = { screen = Screen.SYNC },
+                    onStartTraining = { scope.launch { startTraining() } },
+                    onTrain = { screen = Screen.TRAIN },
                 )
                 Screen.SYNC -> SyncScreen(
                     screen = syncState,
@@ -219,11 +458,95 @@ class MainActivity : ComponentActivity() {
                     onRemove = { removing = it },
                     onStop = { confirmStop = true },
                 )
+                Screen.TRAIN -> TrainScreen(
+                    menu = trainMenu,
+                    notice = trainNotice,
+                    onDrill = { scope.launch { openDrill() } },
+                    onPuzzles = { openPuzzleSetup() },
+                    onEndgames = { openEndgames() },
+                    onToday = { screen = Screen.TODAY },
+                )
+                Screen.DRILL -> DrillScreen(
+                    view = drill,
+                    checking = drillChecking,
+                    categories = categories,
+                    onMove = { uci -> scope.launch { moveDrill(uci) } },
+                    onStep = { delta -> scope.launch { drill = Core.drillStep(delta) } },
+                    onShow = { which -> scope.launch { drill = Core.drillShow(which) } },
+                    onSkip = { scope.launch { drill = Core.drillSkip(); answered() } },
+                    onNext = { scope.launch { nextCard() } },
+                    onLeave = { scope.launch { leaveDrill() } },
+                    onWrong = { id -> scope.launch { drill = Core.drillWrong(id); answered() } },
+                    onOpenCategories = { scope.launch { categories = Core.drillCategories() } },
+                    onCategory = { name -> scope.launch { drill = Core.drillSetCategory(name); answered() } },
+                    onUndo = { scope.launch { drill = Core.drillUndo(); answered() } },
+                    onShare = {
+                        scope.launch {
+                            val pgn = Core.drillPgn()
+                            sharePgn(this@MainActivity, pgn.name, pgn.pgn)
+                        }
+                    },
+                    onIncludeAll = { on -> scope.launch { drill = Core.drillIncludeAll(on) } },
+                )
+                Screen.PUZZLES -> PuzzlesScreen(
+                    setup = puzzleSetup,
+                    loading = puzzleLoading,
+                    view = puzzle,
+                    onBack = { screen = Screen.TRAIN },
+                    onStart = { theme, difficulty -> scope.launch { loadPuzzles(theme, difficulty, false) } },
+                    onEnd = { scope.launch { endPuzzles() } },
+                    onMove = { uci -> scope.launch { applyPuzzle(Core.puzzlesMove(uci)); answered() } },
+                    onStep = { delta -> scope.launch { puzzle = Core.puzzlesStep(delta) } },
+                    onShow = { which -> scope.launch { puzzle = Core.puzzlesShow(which) } },
+                    onSkip = { scope.launch { applyPuzzle(Core.puzzlesSkip()); answered() } },
+                    onNext = { scope.launch { applyPuzzle(Core.puzzlesNext()); answered() } },
+                    onShare = {
+                        scope.launch {
+                            val pgn = Core.puzzlesPgn()
+                            sharePgn(this@MainActivity, pgn.name, pgn.pgn)
+                        }
+                    },
+                )
+                Screen.ENDGAMES -> EndgamesScreen(
+                    menu = endgameMenu,
+                    view = endgame,
+                    message = endgameMessage,
+                    onBack = { trainBack() },
+                    onStart = { topic ->
+                        scope.launch {
+                            endgameMessage = null
+                            endgame = Core.endgamesStart(topic)
+                        }
+                    },
+                    onDone = { scope.launch { finishEndgamesDay() } },
+                    onMove = { uci -> scope.launch { endgame = Core.endgamesMove(uci); answered() } },
+                    onTakeback = { scope.launch { endgame = Core.endgamesTakeback() } },
+                    onPlayOn = { scope.launch { endgame = Core.endgamesPlayon() } },
+                    onHint = { scope.launch { endgame = Core.endgamesHint() } },
+                    onGiveUp = { scope.launch { endgame = Core.endgamesGiveup(); answered() } },
+                    onAgain = { scope.launch { endgame = Core.endgamesAgain(); answered() } },
+                    onNext = { scope.launch { endgame = Core.endgamesNext(); answered() } },
+                )
+                Screen.DONE -> sessionDone?.let { finished ->
+                    SessionDoneScreen(
+                        done = finished,
+                        moreLabel = moreLabel.ifEmpty { null },
+                        onMore = { scope.launch { morePuzzles() } },
+                        onBack = { backToToday() },
+                    )
+                }
             }
 
             BackHandler(enabled = screen == Screen.TYPE || screen == Screen.SYNC) {
                 if (screen == Screen.TYPE) joinError = null
                 screen = if (screen == Screen.TYPE) Screen.JOIN else Screen.TODAY
+            }
+
+            BackHandler(
+                enabled = screen == Screen.TRAIN || screen == Screen.DRILL || screen == Screen.PUZZLES ||
+                    screen == Screen.ENDGAMES || screen == Screen.DONE,
+            ) {
+                trainBack()
             }
 
             removing?.let { device ->

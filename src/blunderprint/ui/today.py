@@ -32,14 +32,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import coach, db, endgames, lichess, plan, play, puzzles, scope, stats
+from .. import coach, db, endgames, lichess, plan, play, puzzles, scope, stats, training
+from ..training import TRAIN_CARDS, TRAIN_PUZZLES, TRAIN_TITLE
 from . import icons, theme
 from .board import COLORS
 from .charts import card, card_head
 
-TRAIN_TITLE = "Train 10 min"
-TRAIN_CARDS = 8     # a Train 10 min session: up to this many drill cards…
-TRAIN_PUZZLES = 5   # …then this many puzzles on this week's theme
+__all__ = ["TRAIN_CARDS", "TRAIN_PUZZLES", "TRAIN_TITLE", "TodayTab"]
 ACTION_W = 150      # the row buttons: wide enough for "Play on Lichess" in bold
 NARROW = 980        # below this width the side column moves under the plan
 CONTINUE_DAYS = 7   # how long the Continue card offers a game you left
@@ -633,16 +632,9 @@ class TodayTab(QWidget):
                                  (today.isoformat(), today.weekday())).fetchone()[0]
         self.total_label.setText(f"{done_today} of {planned} min" if planned else "")
 
-        due = stats.drill_due(con)
-        cards = min(due, TRAIN_CARDS)
-        minutes = round(cards * 0.75 + TRAIN_PUZZLES)
-        if cards:
-            self.hero_title.setText("Ready to train")
-            self.hero_line.setText(f"{cards} drill card{'s' if cards != 1 else ''} and {TRAIN_PUZZLES} puzzles · "
-                                   f"about {minutes} min")
-        else:
-            self.hero_title.setText("No cards due")
-            self.hero_line.setText(f"{TRAIN_PUZZLES} puzzles on this week's theme · about {minutes} min")
+        hero_title, hero_line = training.hero(con)
+        self.hero_title.setText(hero_title)
+        self.hero_line.setText(hero_line)
 
         goal = stats.week_goal(con)
         days = stats.week_days(con, today)

@@ -173,7 +173,7 @@ class PuzzlesTab(QWidget):
         c2, lay2 = card()
         lay2.setContentsMargins(20, 20, 20, 18)
         lay2.setSpacing(16)
-        self.progress = QLabel("Choose a theme and press Start puzzles.")
+        self.progress = QLabel(puzzles.CHOOSE)
         self.progress.setObjectName("h2")
         self.progress.setWordWrap(True)
         self.turn = TurnLine()
@@ -192,7 +192,7 @@ class PuzzlesTab(QWidget):
         self.btn_skip = QPushButton("Skip")
         self.btn_skip.setToolTip("A skipped puzzle counts as missed, on Lichess too when it's rated.")
         self.btn_skip.clicked.connect(self.skip)
-        self.skip_note = QLabel("One wrong move ends the puzzle, and so does Skip.")
+        self.skip_note = QLabel(puzzles.SKIP_NOTE)
         self.skip_note.setObjectName("muted")
         self.skip_note.setWordWrap(True)
         self.btn_next = QPushButton("Next puzzle (Enter)")
@@ -242,7 +242,7 @@ class PuzzlesTab(QWidget):
     def _fill_themes(self) -> None:
         box = self.theme_box
         box.clear()
-        box.addItem("This week's focus", None)
+        box.addItem(puzzles.FOCUS_LABEL, None)
         group = None
         for g, key, name in lichess.THEMES:
             if g != group:
@@ -288,12 +288,7 @@ class PuzzlesTab(QWidget):
         s = self.session
         if s is None:
             return
-        solved = sum(1 for d in s.done if d[2])
-        if self.answered:
-            self.session_label.setText(f"{s.title} · {len(s.done)} of {s.count} done · {solved} solved")
-        else:
-            n = min(len(s.done) + 1, s.count)
-            self.session_label.setText(f"{s.title} · puzzle {n} of {s.count} · {solved} solved")
+        self.session_label.setText(puzzles.session_label(s, self.answered))
 
     def _heading(self, text: str, small: bool = False) -> None:
         """'Puzzle 3 of 10' small and muted; messages such as 'Session done' as a heading."""
@@ -315,7 +310,7 @@ class PuzzlesTab(QWidget):
     def refresh(self) -> None:
         con = db.db()
         themes, why = puzzles.focus_themes(con)
-        self.theme_box.setItemText(0, "This week's focus: " + ", ".join(lichess.theme_name(t) for t in themes))
+        self.theme_box.setItemText(0, puzzles.focus_label(themes))
         self.theme_box.setItemData(0, why, Qt.ItemDataRole.ToolTipRole)
         self._account_text()
         self._summary()
@@ -421,7 +416,7 @@ class PuzzlesTab(QWidget):
         self._fetch_gen += 1
         self._fetching = False
         self._clear_board_panel()
-        self._heading("Loading puzzles from Lichess…")
+        self._heading(puzzles.LOADING)
         self._fetch()
         self._buttons()
 
@@ -471,9 +466,8 @@ class PuzzlesTab(QWidget):
             if added:
                 self._next_puzzle()
                 return
-            self._heading("No new puzzles")
-            self._say("Lichess sent only puzzles you've already played here. Choose another theme or difficulty and "
-                      "press Start puzzles.")
+            self._heading(puzzles.NO_NEW)
+            self._say(puzzles.NO_NEW_TEXT)
         self._buttons()
 
     def _fetch_failed(self, msg: str, kind: str, gen: int) -> None:
@@ -487,8 +481,8 @@ class PuzzlesTab(QWidget):
             self._fetch()  # carry on without the account
             return
         if self.current is None and not self.answered:
-            self._heading("Couldn't load puzzles")
-            self._say(f"<span style='color:{theme.SERIOUS}'>{_esc(msg)}</span><br>Press Start puzzles to try again.")
+            self._heading(puzzles.LOAD_FAILED)
+            self._say(f"<span style='color:{theme.SERIOUS}'>{_esc(msg)}</span><br>{puzzles.TRY_AGAIN}")
         self._buttons()
 
     def _next_clicked(self) -> None:
@@ -514,7 +508,7 @@ class PuzzlesTab(QWidget):
             self.current = None
             self.answered = False
             self.player.stop()
-            self._heading("Loading puzzles from Lichess…")
+            self._heading(puzzles.LOADING)
             self._fetch()
             self._buttons()
             return
@@ -522,7 +516,7 @@ class PuzzlesTab(QWidget):
         self.answered = False
         self._current_attempt = None
         p, _t = self.current
-        self._heading(f"Puzzle {len(s.done) + 1} of {s.count}", small=True)
+        self._heading(puzzles.puzzle_heading(len(s.done) + 1, s.count), small=True)
         self.turn.show()
         self.player.load(p)
         if self.player.waiting and self.player.solver is not None:
@@ -589,22 +583,21 @@ class PuzzlesTab(QWidget):
             move = ""
         self.turn.hide()
         self._say("")
-        note = {"missed": "Lichess counts any other move as a miss. It comes back in the Drill tomorrow.",
-                "skipped": "Counted as missed. It comes back in the Drill tomorrow."}.get(outcome, "")
+        note = {"missed": puzzles.NOTE_MISSED, "skipped": puzzles.NOTE_SKIPPED}.get(outcome, "")
         self.result.show_result(outcome, move, note)
         if outcome != "solved" and solver is not None and not solver.done:
             line = solver.moves[solver.i:]
             reason = explain.puzzle_reason(solver.board, line)
             self._sol = (line, reason, len(self._tried) - (1 if wrong is not None else 0))
-            self.result.solution.show_line(solver.board, f"The solution: {export.move_label(solver.board, line[0])}",
+            self.result.solution.show_line(solver.board, puzzles.solution_title(export.move_label(solver.board, line[0])),
                                            reason, line, move_arrows(wrong, line[0], PLAYED_ARROW))
-        self._rating_text = f"Puzzle rating {p['rating'] or '?'}"
+        self._rating_text = puzzles.rating_text(p["rating"])
         self.result.set_category(puzzles.category(p["themes"], t),
                                  self._rating_text + (" · sending to Lichess…" if rated else ""))
         self.result.set_grade("")
         self.result.show()
-        self._heading(f"Puzzle {len(s.done)} of {s.count}", small=True)
-        self.btn_next.setText("Finish session (Enter)" if len(s.done) >= s.count else "Next puzzle (Enter)")
+        self._heading(puzzles.puzzle_heading(len(s.done), s.count), small=True)
+        self.btn_next.setText(f"{puzzles.FINISH if len(s.done) >= s.count else puzzles.NEXT} (Enter)")
         self._buttons()
         if rated:
             self._send()
@@ -630,15 +623,14 @@ class PuzzlesTab(QWidget):
         self.current = None
         self.answered = False
         self._clear_board_panel()
-        self._heading("Session done" if n >= s.count else "Session ended")
+        self._heading(puzzles.SESSION_DONE if n >= s.count else puzzles.SESSION_ENDED)
         if n:
             diffs = [r[0] for r in con.execute(
                 f"SELECT rating_diff FROM puzzle_attempts WHERE rating_diff IS NOT NULL AND puzzle_id IN "
                 f"({','.join('?' * n)}) AND source='new'", [d[0] for d in s.done])]
-            change = f" Lichess rating {sum(diffs):+d}." if diffs else ""
-            self._say(f"<b>{n} puzzles, {solved} solved.</b>{change} {_esc(logged)}<br>"
-                      "Press Enter for the same again, or choose another theme above.")
-        self.btn_next.setText(f"{s.count} more (Enter)")
+            self._say(f"<b>{puzzles.session_summary(n, solved)}</b>{puzzles.rating_change(diffs)} {_esc(logged)}<br>"
+                      f"{puzzles.AGAIN_TEXT}")
+        self.btn_next.setText(f"{puzzles.more_label(s.count)} (Enter)")
         self._buttons()
         self.dataChanged.emit()
 

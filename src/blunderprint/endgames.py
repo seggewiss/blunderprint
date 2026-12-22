@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import random
+import re
 import sqlite3
 import time
 import urllib.error
@@ -20,11 +21,13 @@ from dataclasses import dataclass
 import chess
 
 from . import db, pgnio, plan
+from .phone import Spans
 
 TABLEBASE = "https://tablebase.lichess.ovh/standard"
 MASTERY = 3          # clean successes in a row
 HOLD_MOVES = 12      # a draw-to-hold position is held after this many of your moves
 RETRY_AFTER_429 = 2.0  # s
+GIVEN_UP = "Given up."
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS endgame_attempts (
@@ -137,6 +140,25 @@ METHOD = {
 
 def method_html(topic: str) -> str:
     return "<ol style='margin-left:-20px'>" + "".join(f"<li>{s}</li>" for s in METHOD[topic]) + "</ol>"
+
+
+def method_spans(topic: str) -> list[Spans]:
+    """The same steps as styled text: <b> becomes the "b" style, <i> is dropped (the phone has no italics)."""
+    out: list[Spans] = []
+    for step in METHOD[topic]:
+        parts: Spans = []
+        bold = False
+        for tok in re.split(r"(</?[bi]>)", step):
+            if tok == "<b>":
+                bold = True
+            elif tok == "</b>":
+                bold = False
+            elif tok in ("<i>", "</i>") or not tok:
+                continue
+            else:
+                parts.append(["b" if bold else "", tok])
+        out.append(parts)
+    return out
 
 POSITIONS = [
     Position("kpk-front", "kpk", "King in front of the pawn", "8/8/3k4/8/8/3K4/3P4/8 w - - 0 1", chess.WHITE, "win",
@@ -300,13 +322,19 @@ def slip_reason(before: chess.Board, move: chess.Move, player: chess.Color) -> s
     return None
 
 
-def better_text(keeping: list[MoveInfo], limit: int = 3) -> str:
+def _listed(keeping: list[MoveInfo], limit: int = 3) -> str:
+    """'Qc6 or Qd5 (and 2 more).' the moves that keep the result, or '' when there are none."""
     sans = [m.san for m in keeping[:limit]]
     if not sans:
         return ""
     more = len(keeping) - len(sans)
     listed = sans[0] if len(sans) == 1 else ", ".join(sans[:-1]) + " or " + sans[-1]
-    return f"Better: {listed}" + (f" (and {more} more)" if more > 0 else "") + "."
+    return listed + (f" (and {more} more)" if more > 0 else "") + "."
+
+
+def better_text(keeping: list[MoveInfo], limit: int = 3) -> str:
+    listed = _listed(keeping, limit)
+    return f"Better: {listed}" if listed else ""
 
 
 def result_for(player: chess.Color, board: chess.Board, p: Probe) -> str | None:
@@ -358,6 +386,143 @@ def describe_pieces(board: chess.Board) -> str:
                 items.append(f"{chess.piece_symbol(pt).upper()}{chess.square_name(sq)}")
         out.append(f"{name} {', '.join(items)}")
     return " · ".join(out)
+
+
+# ------------------------------------------------------------------ words (the Endgames tab and the phone share them)
+
+def prompt_text(pos: Position) -> Spans:
+    who = "White" if pos.player == chess.WHITE else "Black"
+    if pos.goal == "win":
+        goal = "mate the lone king" if pos.until == "mate" else "queen the pawn safely"
+    else:
+        goal = f"hold the draw ({HOLD_MOVES} moves)"
+    return [["b", f"You play {who}: {goal}."]]
+
+
+def lesson_spans(pos: Position) -> Spans:
+    """The position's name, then its lesson unless the topic's text already says it (random positions)."""
+    out: Spans = [["b", f"{pos.name}."]]
+    if pos.lesson != TOPIC[pos.topic].intro:
+        out.append(["", f" {pos.lesson}"])
+    return out
+
+
+def setup_text(board: chess.Board) -> Spans:
+    side = "White" if board.turn == chess.WHITE else "Black"
+    return [["muted", f"Pieces: {describe_pieces(board)}. {side} to move."]]
+
+
+def best_play_spans(best: int) -> Spans:
+    return [["muted", f"With best play: mate in {best}."]]
+
+
+def still_spans(res: str | None, p: Probe, pos: Position, player_moves: int) -> Spans:
+    """What the tablebase says after a move that kept the result; [] when there's nothing to say."""
+    if res == "win":
+        if pos.until == "mate" and p.dtm:
+            return [["good", "Still winning"], ["", f": mate in {(p.dtm + 1) // 2} with best play."]]
+        return [["good", "Still winning."]]
+    if res == "draw":
+        return [["good", "Still a draw."], ["", f" Move {player_moves} of {HOLD_MOVES}."]]
+    return []
+
+
+def slip_spans(san: str, goal: str, reason: str | None, res: str | None) -> Spans:
+    """'Qe6 gives away the win. <reason> With best play it's now only a draw.' Pass res=None when a rule ended the game."""
+    lost = "the win" if goal == "win" else "the draw"
+    out: Spans = [["serious b", f"{san} gives away {lost}."]]
+    if reason:
+        out.append(["", f" {reason}"])
+    if res is not None:
+        out.append(["", f" With best play it's now {'only a draw' if res == 'draw' else 'lost'}."])
+    return out
+
+
+def looking_up_spans() -> Spans:
+    return [["", " Looking up the better moves…"]]
+
+
+def no_lookup_spans() -> Spans:
+    return [["", " Take it back and find a better move."]]
+
+
+def better_spans(keeping: list[MoveInfo]) -> Spans:
+    """After a slip: the moves that would have kept the result, then how to see them on the board."""
+    better = better_text(keeping)
+    head: Spans = [["", "\n"], ["b", better], ["", " "]] if better else [["", " "]]
+    return head + [["", "Take it back to see them on the board."]]
+
+
+def takeback_played_spans() -> Spans:
+    return [["", "Taken back. Your move. (A takeback means this attempt isn't clean.)"]]
+
+
+def takeback_slip_spans(keeping: list[MoveInfo], goal: str) -> Spans:
+    if not keeping:
+        return [["", "Taken back. Your move."]]
+    keep = "win" if goal == "win" else "draw"
+    return [["", f"Taken back. The green arrows show moves that keep the {keep}: {_listed(keeping)}"]]
+
+
+def playon_spans() -> Spans:
+    return [["", "Playing on. This attempt can still succeed, but not cleanly."]]
+
+
+def hint_spans(san: str) -> Spans:
+    return [["", "Hint: "], ["b", san], ["", ". (This attempt no longer counts as clean.)"]]
+
+
+def no_hint_spans(err: object) -> Spans:
+    return [["", f"No hint available: {err}"]]
+
+
+def offline_spans() -> Spans:
+    return [["warning", "The Lichess tablebase can't be reached."],
+            ["", " Stockfish plays the other side; only the end of the game is judged."]]
+
+
+def no_opponent_spans(err: object) -> Spans:
+    return [["critical", f"No opponent: {err}"], ["", " (no tablebase connection and no engine, see Settings)."]]
+
+
+def again_label(pos: Position) -> str:
+    return "New position" if TOPIC[pos.topic].random else "Again"
+
+
+def session_text(attempts: int, solved: int) -> str:
+    return f"This session: {solved} of {attempts} solved" if attempts else "This session: nothing yet"
+
+
+def finish_spans(pos: Position, success: bool, clean: bool, why: str, moves: int, best: int | None, slips: int,
+                 streak: int | None, ticked: str | None, mastered: bool) -> Spans:
+    """The end of an attempt. streak: clean successes in a row (random topics only, else None). ticked: the milestone
+    just reached, if any."""
+    name = TOPIC[pos.topic].name
+    if success:
+        head: list[str] = ["good b", "Solved cleanly." if clean else "Solved, but not cleanly."]
+    else:
+        head = ["serious b", "Not this time."]
+    out: Spans = [head, ["", f" {why}"]]
+    if success and pos.until == "mate" and pos.goal == "win":
+        out.append(["", f" You needed {moves} move{'s' if moves != 1 else ''}"
+                        + (f" (best possible: {best})." if best else ".")])
+    if slips:
+        out.append(["", f" Slips: {slips}."])
+    if streak is not None:
+        out.append(["", "\n"])
+        out.append(["muted", f"{name}: {min(streak, MASTERY)} of {MASTERY} clean in a row."])
+    if ticked:
+        out += [["", "\n"], ["good b", "Milestone reached:"], ["good", f" {ticked}"]]
+    elif mastered:
+        out += [["", "\n"], ["good", f"{name} is mastered."]]
+    return out
+
+
+def tried_today(con: sqlite3.Connection, topic: str) -> bool:
+    """Has the topic been tried today? (Its method is open before the first attempt of the day.)"""
+    init(con)
+    return con.execute("SELECT 1 FROM endgame_attempts WHERE topic=? AND date=? LIMIT 1",
+                       (topic, db.today())).fetchone() is not None
 
 
 # ------------------------------------------------------------------ records

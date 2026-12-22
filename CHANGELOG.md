@@ -10,7 +10,11 @@ All notable changes to Blunderprint are listed here. The format follows
 
 - Blunderprint on your phone, first version (`android/`): add the phone once by scanning a code from the desktop, and
   it downloads your library and shows Today: what's due, new games, your day's tasks to tick off, the week and this
-  week's focus. It syncs when it opens, every 15 minutes and soon after a change. Training on the phone comes next.
+  week's focus. It syncs when it opens, every 15 minutes and soon after a change.
+- Train on your phone: *Start training* on Today runs Train 10 min (your due drill cards, then 5 puzzles on this
+  week's theme), and the new *Train* place has the Drill, Lichess puzzles and Endgames. Stockfish comes with the app,
+  so the drill and endgames work offline. Answers sync to your PC like answers made there. Cards whose human move
+  your PC hasn't worked out yet wait for it.
 - *Settings › Sync and devices* lists your devices with when each was last seen. *Add a device…* shows a QR code and
   a setup code for a new device, and says when it has connected. *Remove…* beside a device stops it syncing at once.
 - Export games as PGN from where you look at them: *Copy PGN* (Ctrl Shift C) and *Export PGN…* (Ctrl S) in an
