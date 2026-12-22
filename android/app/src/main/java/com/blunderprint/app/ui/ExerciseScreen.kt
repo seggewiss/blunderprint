@@ -46,6 +46,7 @@ import com.blunderprint.app.R
  * book's mark card for another task ([ExerciseView.mark]), the line to step through ([ExerciseView.line], [onStep]
  * with -1 or 1), the buttons by their id (skip, show, next), and the page-done card when the page is finished.
  * [onScan] gets the next page's number to scan; [onBooks] goes back to the Books. [view] is null while it loads.
+ * With a [boardKnown] Pegasus, an exercise before its first move has the "Set up on the board" button ([onSetup]).
  */
 @Composable
 fun ExerciseScreen(
@@ -59,6 +60,8 @@ fun ExerciseScreen(
     onNext: () -> Unit,
     onScan: (Int?) -> Unit,
     onBooks: () -> Unit,
+    boardKnown: Boolean,
+    onSetup: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         BackBar(title = view?.title.orEmpty(), backLabel = "Back to the book", onBack = onBack)
@@ -104,6 +107,9 @@ fun ExerciseScreen(
                         "skip" -> SecondaryButton(text = button.label, onClick = onSkip)
                         else -> Unit
                     }
+                }
+                if (boardKnown && view.kind != "positions" && !view.answered && (view.line?.pos ?: 0) == 0) {
+                    SecondaryButton(text = "Set up on the board", onClick = onSetup)
                 }
                 view.done?.let { done -> DoneCard(done = done, onScan = onScan, onBooks = onBooks) }
             }

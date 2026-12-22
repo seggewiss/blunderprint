@@ -36,6 +36,8 @@ object Core {
     private const val LICHESS = "blunderprint.mobile_lichess"
     private const val PLAY = "blunderprint.mobile_play"
     private const val BOOKS = "blunderprint.mobile_books"
+    private const val SETUP = "blunderprint.mobile_setup"
+    private const val RECORD = "blunderprint.mobile_record"
 
     /** The diagram model the scan reads: built into the app's assets by tools/build_android.py. */
     private const val MODEL_ASSET = "diagrams.npz"
@@ -421,6 +423,51 @@ object Core {
     suspend fun eboardForget(): EboardSettings = parseEboardSettings(call(EBOARD, "eboard_forget"))
 
     suspend fun eboardHandoff(on: Boolean): EboardHandoff = parseEboardHandoff(call(EBOARD, "eboard_handoff", on))
+
+    // ---- Setup on the Pegasus (blunderprint.mobile_setup): an exercise's position, set up with the board's lights
+
+    /** Starts setting up the position of the exercise [exerciseUid] on the board; the answer is the first step's lights. */
+    suspend fun setupStart(exerciseUid: String): SetupView = parseSetup(call(SETUP, "setup_start", exerciseUid))
+
+    /** The board's occupancy changed: the setup goes on with what stands on the board. */
+    suspend fun setupOccupancy(): SetupView = parseSetup(call(SETUP, "setup_occupancy"))
+
+    /** Lights every occupied square of the target position. */
+    suspend fun setupAll(): SetupView = parseSetup(call(SETUP, "setup_all"))
+
+    /** Stops the setup. The caller turns the lights off (see [eboardPosition]). */
+    suspend fun setupStop() {
+        call(SETUP, "setup_stop")
+    }
+
+    /** Forgets the recording in progress when its screen is left without saving. */
+    suspend fun recordStop() {
+        call(RECORD, "record_stop")
+    }
+
+    // ---- Record a game on the Pegasus (blunderprint.mobile_record)
+
+    /** The start screen of a recording: its sides, the opponent and the start position's wait. */
+    suspend fun recordScreen(): RecordStartView = parseRecordStart(call(RECORD, "record_screen"))
+
+    /** Sets one field of the start screen: "side" (its id) or "opponent" (the name). The answer is the start screen. */
+    suspend fun recordSet(field: String, value: String): RecordStartView =
+        parseRecordStart(call(RECORD, "record_set", field, value))
+
+    /** Starts the game from the start position on the board; the answer is the game being recorded. */
+    suspend fun recordBegin(): RecordView = parseRecord(call(RECORD, "record_begin"))
+
+    /** One move (UCI), from the board or from a tap on the screen. */
+    suspend fun recordMove(uci: String): RecordView = parseRecord(call(RECORD, "record_move", uci))
+
+    /** Takes back the last move. */
+    suspend fun recordTakeback(): RecordView = parseRecord(call(RECORD, "record_takeback"))
+
+    /** The end of the game: the result choices and the buttons of the dialog. */
+    suspend fun recordEnd(): RecordEndView = parseRecordEnd(call(RECORD, "record_end"))
+
+    /** Saves the game with [result] ("1-0", "1/2-1/2", "0-1" or "*"); the answer is the saved card. */
+    suspend fun recordSave(result: String): RecordSavedView = parseRecordSaved(call(RECORD, "record_save", result))
 
     // ---- Lichess sign-in (blunderprint.mobile_lichess)
 

@@ -138,6 +138,22 @@ def test_a_book_page_opens_at_its_first_open_exercise(con: sqlite3.Connection) -
     books.answer(con, _uid(con, page, 1), books.SOLVED, MATE, MATE)
     view = j(mobile_books.exercise_start(page))
     assert view["title"] == "Exercise 2 of 2"
+    assert view["uid"] == _uid(con, page, 2)  # the exercise's own uid, for mobile_setup
+
+
+def test_each_exercise_view_carries_its_uid(con: sqlite3.Connection) -> None:
+    _book, page = _book_with_page(con)
+    first = j(mobile_books.exercise_start(page))
+    assert first["uid"] == _uid(con, page, 1)
+    after_move = j(mobile_books.exercise_move(MATE))
+    assert after_move["uid"] == _uid(con, page, 1)
+    assert j(mobile_books.exercise_next())["uid"] == _uid(con, page, 2)
+
+
+def test_a_skipped_exercise_view_carries_the_next_uid(con: sqlite3.Connection) -> None:
+    _book, page = _book_with_page(con, fens=FENS + ["7k/6pp/8/8/8/8/8/R5K1 w - - 0 1"])
+    j(mobile_books.exercise_start(page))
+    assert j(mobile_books.exercise_skip())["uid"] == _uid(con, page, 2)
 
 
 # ---------------------------------------------------------------- scanning a page
