@@ -250,7 +250,8 @@ def game_action(game_id: int, action: str) -> dict:
         con.commit()
         out["toast"] = "The game counts again."
     elif action in ("white", "black"):
-        pgnio.update_color(con, game_id, action)
+        pgnio.update_color(con, game_id, action)  # also works out the accuracy and the drill cards again
+        out["toast"] = f"You played {action.capitalize()} in this game."
     elif action == "share":
         out["pgn"] = export.game_pgn(con, game_id)
     elif action == "website":
@@ -387,6 +388,8 @@ def game_analyse(progress: Progress | None = None) -> dict:
         return {"ok": mobile_analysis.analyse_game(st.game_id, report)}
     except analysis.Cancelled:
         return {"ok": False}
+    except mobile_analysis.EngineFailed:
+        return {"ok": False, "error": "engine", "text": mobile_analysis.ENGINE_FAILED}
     finally:
         st.analysing = False
 
@@ -472,7 +475,7 @@ def _view(con: sqlite3.Connection) -> dict:
         "id": st.game_id,
         "title": f"{g['white']} vs {g['black']}",
         "header": _header(g),
-        "sub": _sub(g),
+        "sub": _sub(g, hidden),
         "analysed": analysed,
         "board": phone.board_view(board, orientation, last_move, arrows),
         "label": label,
@@ -499,13 +502,15 @@ def _header(g: sqlite3.Row) -> str:
     return (f"{g['white']}{_elo(white_elo)} vs {g['black']}{_elo(black_elo)} · {g['result'] or ''}")
 
 
-def _sub(g: sqlite3.Row) -> str:
+def _sub(g: sqlite3.Row, hidden: bool = False) -> str:
+    """The line under the header; with the engine hidden, without what the engine found (accuracy, errors)."""
     bits = [training.date_text(g["date"]), g["time_class"] or "", g["opening"] or ""]
-    if g["analyzed"] and g["user_color"]:
+    if g["analyzed"] and g["user_color"] and not hidden:
         if g["accuracy"] is not None:
             bits.append(f"your accuracy {g['accuracy']:.0f}%")
-        bits.append(f"{g['n_blunders'] or 0} blunders, {g['n_mistakes'] or 0} mistakes, "
-                    f"{g['n_inacc'] or 0} inaccuracies")
+        blunders, mistakes, inacc = g["n_blunders"] or 0, g["n_mistakes"] or 0, g["n_inacc"] or 0
+        bits.append(f"{blunders} blunder{_s(blunders)}, {mistakes} mistake{_s(mistakes)}, "
+                    f"{inacc} inaccurac{'y' if inacc == 1 else 'ies'}")
     elif not g["analyzed"]:
         bits.append("not analysed yet")
     return " · ".join(b for b in bits if b)

@@ -5,13 +5,11 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.ApplicationInfo
-import android.content.pm.ServiceInfo
 import android.os.Build
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
-import androidx.work.ForegroundInfo
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
@@ -20,7 +18,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Analysis on the phone: the games no device has analysed yet, with the phone's own Stockfish. It runs only while the
- * phone charges and its battery isn't low, as a foreground service with a notification. Stops when unplugged.
+ * phone charges and its battery isn't low, with a notification while it works. Stops when unplugged.
  */
 class AnalysisWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
@@ -31,14 +29,22 @@ class AnalysisWorker(context: Context, params: WorkerParameters) : CoroutineWork
             Core.analysisFinish(0, 0)
             return Result.success()
         }
-        setForeground(foregroundInfo(context, ""))
+        // No foreground service: Android doesn't let one start from the background (Android 12 and later). A worker
+        // has about ten minutes, so it stops after BUDGET_MS and queues the rest; the notification is a plain one.
+        val started = System.currentTimeMillis()
         val progress = Core.AnalysisProgress({ text -> showProgress(context, text) }, { isStopped })
         var analysed = 0
         var skipped = 0
+        var more = false
+        showProgress(context, "")
         for ((i, id) in ids.withIndex()) {
+            if (System.currentTimeMillis() - started > BUDGET_MS) {
+                more = true
+                break
+            }
             // The game's analysis runs on its own thread; the sync rounds and the save on the app's main Python one.
             val run = Core.analysisGame(id, i + 1, ids.size, progress)
-            if (run.stopped || isStopped) break
+            if (run.stopped || run.engineFailed || isStopped) break
             if (!run.ok) {
                 skipped++
                 continue
@@ -53,6 +59,8 @@ class AnalysisWorker(context: Context, params: WorkerParameters) : CoroutineWork
             }
         }
         Core.analysisFinish(analysed, skipped)
+        hideProgress(context)
+        if (more && !isStopped) continueLater(context)
         // A failed or stopped run is not retried now: the next hour, or the next time it charges, tries again.
         return Result.success()
     }
@@ -60,6 +68,18 @@ class AnalysisWorker(context: Context, params: WorkerParameters) : CoroutineWork
     companion object {
         private const val PERIODIC = "analysis"
         private const val NOW = "analysis-now"
+        private const val MORE = "analysis-more"
+        private const val BUDGET_MS = 8 * 60 * 1000L
+
+        /** The games left after a run's time was up: one more run, still only while charging. */
+        private fun continueLater(context: Context) {
+            val more = OneTimeWorkRequestBuilder<AnalysisWorker>().setConstraints(constraints()).build()
+            WorkManager.getInstance(context).enqueueUniqueWork(MORE, ExistingWorkPolicy.REPLACE, more)
+        }
+
+        private fun hideProgress(context: Context) {
+            context.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION)
+        }
         private const val CHANNEL = "analysis"
         private const val NOTIFICATION = 4101
 
@@ -86,6 +106,7 @@ class AnalysisWorker(context: Context, params: WorkerParameters) : CoroutineWork
             val workManager = WorkManager.getInstance(context)
             workManager.cancelUniqueWork(PERIODIC)
             workManager.cancelUniqueWork(NOW)
+            workManager.cancelUniqueWork(MORE)
         }
 
         private fun constraints(): Constraints = Constraints.Builder()
@@ -103,20 +124,11 @@ class AnalysisWorker(context: Context, params: WorkerParameters) : CoroutineWork
             }.getOrNull() ?: 60
         }
 
-        /** The foreground notification of the run, with [text] as its progress line. */
-        private fun foregroundInfo(context: Context, text: String): ForegroundInfo {
-            val notification = notification(context, text)
-            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                ForegroundInfo(NOTIFICATION, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-            } else {
-                ForegroundInfo(NOTIFICATION, notification)
-            }
-        }
-
-        /** Updates the notification's progress line. */
+        /** Shows or updates the run's notification with [text] as its progress line (nothing without the permission). */
         private fun showProgress(context: Context, text: String) {
-            context.getSystemService(NotificationManager::class.java)
-                .notify(NOTIFICATION, notification(context, text))
+            val manager = context.getSystemService(NotificationManager::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !manager.areNotificationsEnabled()) return
+            manager.notify(NOTIFICATION, notification(context, text))
         }
 
         private fun notification(context: Context, text: String): Notification {

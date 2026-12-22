@@ -89,6 +89,7 @@ fun GameScreen(
     onOpenCategories: (Int) -> Unit,
     onCategory: (Int, String) -> Unit,
     onNotes: (String) -> Unit,
+    error: String? = null,
 ) {
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         GameTop(title = view?.title.orEmpty(), menu = view?.menu.orEmpty(), onBack = onBack, onMenu = onMenu)
@@ -107,6 +108,7 @@ fun GameScreen(
                 GameContent(
                     view = view,
                     progress = progress,
+                    error = error,
                     categories = categories,
                     saved = saved,
                     onStep = onStep,
@@ -169,6 +171,7 @@ private fun GameTop(title: String, menu: List<GameMenuItem>, onBack: () -> Unit,
 private fun ColumnScope.GameContent(
     view: GameView,
     progress: String?,
+    error: String?,
     categories: GameCategories?,
     saved: String,
     onStep: (String) -> Unit,
@@ -242,8 +245,9 @@ private fun ColumnScope.GameContent(
     }
     if (progress != null) {
         Text(progress, fontSize = 14.sp, color = Text2Color)
-    } else if (!view.analysed) {
-        PrimaryButton(text = "Analyse now", onClick = onAnalyse)
+    } else {
+        if (error != null) Text(error, fontSize = 14.sp, color = CriticalTextColor)
+        if (!view.analysed) PrimaryButton(text = "Analyse now", onClick = onAnalyse)
     }
 
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {

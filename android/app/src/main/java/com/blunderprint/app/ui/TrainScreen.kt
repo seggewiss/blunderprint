@@ -23,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.blunderprint.app.R
+import com.blunderprint.app.EboardHandoff
 import com.blunderprint.app.TrainMenu
 
 /**
@@ -40,6 +41,9 @@ fun TrainScreen(
     onToday: () -> Unit,
     onGames: () -> Unit,
     onPlan: () -> Unit,
+    handoff: EboardHandoff? = null,
+    onPlay: () -> Unit = {},
+    onTakeBack: () -> Unit = {},
 ) {
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         Column(
@@ -50,6 +54,14 @@ fun TrainScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("Train", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = TextColor)
+            handoff?.takeIf { it.on }?.let { hand ->
+                Card {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(hand.banner, fontSize = 14.sp, color = TextColor)
+                        SecondaryButton(text = hand.button, onClick = onTakeBack)
+                    }
+                }
+            }
             if (menu == null) {
                 Box(Modifier.fillMaxWidth().padding(top = 48.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = ProgressColor)
@@ -58,6 +70,11 @@ fun TrainScreen(
                 PlaceRow(title = "Drill", line = menu.drillLine, onClick = onDrill)
                 PlaceRow(title = "Puzzles", line = menu.puzzlesLine, onClick = onPuzzles)
                 PlaceRow(title = "Endgames", line = menu.endgamesLine, onClick = onEndgames)
+                PlaceRow(
+                    title = "Play",
+                    line = "Real games on Lichess, on the screen or the Pegasus.",
+                    onClick = onPlay,
+                )
                 PlaceRow(
                     title = "Books",
                     line = "Photograph pages of your exercise books; solve them here.",

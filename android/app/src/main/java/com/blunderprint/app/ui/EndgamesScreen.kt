@@ -57,6 +57,8 @@ fun EndgamesScreen(
     onGiveUp: () -> Unit,
     onAgain: () -> Unit,
     onNext: () -> Unit,
+    boardLine: String? = null,
+    onBoardLine: () -> Unit = {},
 ) {
     if (view == null) {
         Scaffold(containerColor = BackgroundColor) { padding ->
@@ -103,6 +105,7 @@ fun EndgamesScreen(
                     interactive = view.state == "player",
                 )
             }
+            boardLine?.let { PegasusLine(line = it, onClick = onBoardLine) }
             Column(
                 Modifier
                     .weight(1f)
