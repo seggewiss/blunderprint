@@ -1,5 +1,6 @@
 package com.blunderprint.app.ui
 
+import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -7,6 +8,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
@@ -60,21 +64,34 @@ fun ExerciseScreen(
     onScan: (Int?) -> Unit,
     onBooks: () -> Unit,
 ) {
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         BackBar(title = view?.title.orEmpty(), backLabel = "Back to the book", onBack = onBack)
         if (view == null) {
             Box(Modifier.fillMaxWidth().padding(top = 48.dp), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = ProgressColor)
             }
-        } else {
-            view.board?.let { board ->
-                ChessBoard(
-                    board = board,
-                    onMove = onMove,
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                    interactive = !view.answered || view.kind == "positions",
-                )
+        } else if (landscape) {
+            // The board on the left, as tall as the screen allows; the words and buttons scroll in a column on the right.
+            Row(Modifier.weight(1f).fillMaxWidth()) {
+                if (view.board != null) {
+                    Box(Modifier.padding(16.dp).fillMaxHeight().aspectRatio(1f)) {
+                        ExerciseBoard(view = view, onMove = onMove, modifier = Modifier)
+                    }
+                }
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    ExerciseDetails(view, onStep, onMark, onSkip, onShow, onNext, onScan, onBooks)
+                }
             }
+        } else {
+            ExerciseBoard(view = view, onMove = onMove, modifier = Modifier.padding(horizontal = 16.dp))
             Column(
                 Modifier
                     .weight(1f)
@@ -82,33 +99,58 @@ fun ExerciseScreen(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                if (view.sub.isNotEmpty()) {
-                    Text(view.sub, fontSize = 13.sp, color = Text2Color)
-                }
-                view.failure?.let { failure ->
-                    Text(failure.text, fontSize = 14.sp, color = CriticalTextColor)
-                }
-                if (view.prompt.isNotEmpty()) {
-                    Text(view.prompt, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = TextColor)
-                }
-                if (view.hint.isNotEmpty()) {
-                    Text(view.hint, fontSize = 14.sp, color = Text2Color)
-                }
-                view.result?.let { result -> ResultBox(result) }
-                view.mark?.let { mark -> MarkCard(mark = mark, onMark = onMark) }
-                view.line?.let { line -> LineRow(line = line, onStep = onStep) }
-                view.buttons.forEach { button ->
-                    when (button.id) {
-                        "next" -> PrimaryButton(text = button.label, onClick = onNext)
-                        "show" -> SecondaryButton(text = button.label, onClick = onShow)
-                        "skip" -> SecondaryButton(text = button.label, onClick = onSkip)
-                        else -> Unit
-                    }
-                }
-                view.done?.let { done -> DoneCard(done = done, onScan = onScan, onBooks = onBooks) }
+                ExerciseDetails(view, onStep, onMark, onSkip, onShow, onNext, onScan, onBooks)
             }
         }
     }
+}
+
+/** The exercise's board. Moves are taken until the exercise is answered or its mark shows (a position takes them always). */
+@Composable
+private fun ExerciseBoard(view: ExerciseView, onMove: (String) -> Unit, modifier: Modifier) {
+    val playable = (!view.answered && view.mark == null) || view.kind == "positions"
+    view.board?.let { board ->
+        ChessBoard(board = board, onMove = onMove, modifier = modifier, interactive = playable)
+    }
+}
+
+/** The words under the board, in order: the sub-line, a failure, the prompt and hint, the verdict, the booklet's mark, the
+ * line, the buttons by id, and the page-done card. */
+@Composable
+private fun ExerciseDetails(
+    view: ExerciseView,
+    onStep: (Int) -> Unit,
+    onMark: (Boolean) -> Unit,
+    onSkip: () -> Unit,
+    onShow: () -> Unit,
+    onNext: () -> Unit,
+    onScan: (Int?) -> Unit,
+    onBooks: () -> Unit,
+) {
+    if (view.sub.isNotEmpty()) {
+        Text(view.sub, fontSize = 13.sp, color = Text2Color)
+    }
+    view.failure?.let { failure ->
+        Text(failure.text, fontSize = 14.sp, color = CriticalTextColor)
+    }
+    if (view.prompt.isNotEmpty()) {
+        Text(view.prompt, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = TextColor)
+    }
+    if (view.hint.isNotEmpty()) {
+        Text(view.hint, fontSize = 14.sp, color = Text2Color)
+    }
+    view.result?.let { result -> ResultBox(result) }
+    view.mark?.let { mark -> MarkCard(mark = mark, onMark = onMark) }
+    view.line?.let { line -> LineRow(line = line, onStep = onStep) }
+    view.buttons.forEach { button ->
+        when (button.id) {
+            "next" -> PrimaryButton(text = button.label, onClick = onNext)
+            "show" -> SecondaryButton(text = button.label, onClick = onShow)
+            "skip" -> SecondaryButton(text = button.label, onClick = onSkip)
+            else -> Unit
+        }
+    }
+    view.done?.let { done -> DoneCard(done = done, onScan = onScan, onBooks = onBooks) }
 }
 
 /** The verdict of an exercise, in the colours of its kind: solved and right are green, sound orange, the rest red. */

@@ -11,7 +11,7 @@ import chess
 import numpy as np
 import pytest
 
-from blunderprint import analysis, books, db, diagrams, mobile_books, mobile_plan, phone, puzzles, srs, training
+from blunderprint import analysis, board_svg, books, db, diagrams, mobile_books, mobile_plan, phone, puzzles, srs, training
 
 FENS = ["6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1", "7k/5ppp/8/8/8/8/8/R5K1 w - - 0 1"]
 MATE, MISSES_MATE, SOUND_MOVE = "a1a8", "a1a2", "a1b1"  # the solution; a move that lets the mate go; a sound move
@@ -145,7 +145,8 @@ def test_a_book_page_opens_at_its_first_open_exercise(con: sqlite3.Connection) -
 def test_a_photo_with_no_diagrams_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
     assert _read(monkeypatch, []) == {"ok": True}
     view = j(mobile_books.scan_view())
-    assert view["state"] == "none" and view["title"] == "No diagrams on this photo"
+    assert view["state"] == "none" and view["title"] == "Scan a page"  # the error card says the title
+    assert view["error"]["title"] == "No diagrams on this photo"
     assert view["text"] == "Hold the phone flat over the page, with all four corners in the picture and good light."
     assert view["error"]["buttons"] == [{"id": "retake", "label": "Retake"}, {"id": "cancel", "label": "Cancel"}]
 
@@ -236,7 +237,7 @@ def test_an_impossible_position_says_why_and_blocks_the_save(monkeypatch: pytest
     fix = j(mobile_books.scan_diagram(1))
     assert fix["problem"] == {"title": "Diagram 1 can't be right: White has two kings",
                               "text": "Check the marked squares. The page can't be saved until it's fixed or left out."}
-    assert j(mobile_books.scan_save())["problem"] == "Choose a book or type a name."
+    assert j(mobile_books.scan_save())["problem"] == "Diagram 1 can't be right: White has two kings"
 
 
 def test_a_black_king_missing_is_said(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -274,6 +275,47 @@ def test_next_goes_to_the_next_square_or_diagram_then_done(monkeypatch: pytest.M
     assert fix["next"] == {"id": "square", "label": "Next: f8"}
     fix = j(mobile_books.scan_next())
     assert fix["square"] == "f8" and fix["sub"] == "2 squares to check"  # f8 is still marked: nothing set yet
+
+
+def test_the_square_to_check_is_highlighted_where_it_is(monkeypatch: pytest.MonkeyPatch) -> None:
+    """c7 (the reader's index 10, counted from a8) is the square lit on the board, not its mirror c2."""
+    first = _diagram(FENS[0], unsure={10: 0.5})
+    _read(monkeypatch, [first])
+    fix = j(mobile_books.scan_diagram(1))
+    assert fix["square"] == "c7" and fix["text"] == "c7: we read an empty square, 50 % sure."
+    assert fix["board"]["svg"] == board_svg.svg(chess.Board(FENS[0]), fill={chess.C7: board_svg.SELECTED_FILL})
+
+
+def test_a_left_out_diagram_offers_no_square_and_the_read_counts_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    _read(monkeypatch, _two_diagrams())
+    j(mobile_books.scan_diagram(2))
+    fix = j(mobile_books.scan_leave(2))
+    assert fix["next"] == {"id": "done", "label": "Done"}
+    view = j(mobile_books.scan_view())
+    assert view["text"] == "1 read. 1 left out."
+    assert view["primary"] == {"id": "save", "label": "Save page"}  # left out: nothing to check
+
+
+def test_the_line_after_a_fix_names_the_new_piece(monkeypatch: pytest.MonkeyPatch) -> None:
+    _read(monkeypatch, _two_diagrams())
+    j(mobile_books.scan_diagram(2))
+    fix = j(mobile_books.scan_piece("b"))
+    assert fix["text"] == "f8: now a black bishop."
+    fix = j(mobile_books.scan_piece("."))
+    assert fix["text"] == "f8: now an empty square."
+
+
+def test_the_save_blockers_show_on_the_scan_view(monkeypatch: pytest.MonkeyPatch) -> None:
+    _read(monkeypatch, _two_diagrams())
+    j(mobile_books.scan_diagram(2))
+    j(mobile_books.scan_piece("b"))
+    assert j(mobile_books.scan_view())["problem"] == "Choose a book or type a name."
+    j(mobile_books.scan_set("new_book", "Stappen"))
+    assert j(mobile_books.scan_view())["problem"] == "Type the page number."
+    j(mobile_books.scan_set("page", ""))
+    assert j(mobile_books.scan_view())["problem"] == "Type the page number."
+    j(mobile_books.scan_set("page", "14"))
+    assert j(mobile_books.scan_view())["problem"] == ""
 
 
 def test_the_book_and_page_are_chosen_or_typed(monkeypatch: pytest.MonkeyPatch, con: sqlite3.Connection) -> None:
@@ -401,11 +443,46 @@ def test_an_answer_booklet_exercise_shows_its_mark_and_is_marked(con: sqlite3.Co
     view = j(mobile_books.exercise_move(MISSES_MATE))
     assert view["result"] is None and view["answered"] is False and view["buttons"] == []
     assert view["mark"] == {"title": "Exercise 1: check the answer booklet", "task": "From the book: Find the mate",
-                            "text": "Wrong ones come back in your drill.", "right": "Right", "wrong": "Wrong"}
+                            "text": "Wrong ones stay on the page, to redo.", "right": "Right", "wrong": "Wrong"}
     view = j(mobile_books.exercise_mark(False))
     assert view["result"]["kind"] == "wrong" and view["result"]["title"] == "Wrong"
-    assert phone.plain(view["result"]["grade"]) == "Wrong ones come back in your drill."
-    assert puzzles.get(con, books.BOOK_PREFIX + _uid(con, page, 1))["moves"] == MATE
+    assert phone.plain(view["result"]["grade"]) == "Wrong ones stay on the page, to redo."
+    # no engine for an answer-booklet page, so no solution to put on a card (see the report: a gap, not a choice)
+    assert puzzles.get(con, books.BOOK_PREFIX + _uid(con, page, 1)) is None
+
+
+def test_an_answer_booklet_page_takes_no_engine(monkeypatch: pytest.MonkeyPatch, con: sqlite3.Connection) -> None:
+    def engine_died(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("engine process died")
+    monkeypatch.setattr(analysis, "evaluate", engine_died)
+    monkeypatch.setattr(analysis, "check_attempt", engine_died)
+    _book, page = _book_with_page(con, task=books.OTHER, task_text="Mate in two")
+    j(mobile_books.exercise_start(page))
+    view = j(mobile_books.exercise_move(MATE))
+    assert view.get("error") is None and view["mark"]["task"] == "From the book: Mate in two"
+    _book2, page2 = _book_with_page(con, name="Yusupov", number=3, task=books.OTHER)
+    j(mobile_books.exercise_start(page2))
+    view = j(mobile_books.exercise_show())
+    assert view.get("error") is None and view["mark"] is not None and view["mark"]["task"] == ""
+
+
+def test_a_page_saved_as_another_task_keeps_its_kind_and_task_text(monkeypatch: pytest.MonkeyPatch,
+                                                                    con: sqlite3.Connection) -> None:
+    _read(monkeypatch, _two_diagrams())
+    j(mobile_books.scan_diagram(2))
+    j(mobile_books.scan_piece("b"))
+    j(mobile_books.scan_set("new_book", "Stappen"))
+    j(mobile_books.scan_set("page", 14))
+    j(mobile_books.scan_set("task", "other"))
+    j(mobile_books.scan_set("task_text", "  Mate in two  "))
+    assert j(mobile_books.scan_save())["saved"] is True
+    book = books.find_by_name(con, "Stappen")
+    assert book is not None
+    page = books.page_uid(con, book, 14)
+    assert page is not None
+    row = con.execute("SELECT task, task_text FROM book_pages WHERE uid=?", (page,)).fetchone()
+    assert tuple(row) == ("other", "Mate in two")
+    assert j(mobile_books.exercise_start(page))["kind"] == "other"
 
 
 def test_show_the_answer_then_right_keeps_it_out_of_the_drill(con: sqlite3.Connection) -> None:

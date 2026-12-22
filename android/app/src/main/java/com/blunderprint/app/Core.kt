@@ -40,10 +40,16 @@ object Core {
     /** The diagram model the scan reads: built into the app's assets by tools/build_android.py. */
     private const val MODEL_ASSET = "diagrams.npz"
 
-    private val dispatcher = Executors.newSingleThreadExecutor { Thread(it, "python") }.asCoroutineDispatcher()
-    // A game's analysis takes half a minute; it runs here so the screens' calls on "python" never wait for it.
+    // numpy (the page reader) crashed with SIGSEGV on the default thread stack, so both Python threads get a large one.
+    // It is reserved lazily, so the size costs no memory until it's used.
+    private const val PYTHON_STACK = 64L * 1024 * 1024
+
+    private val dispatcher =
+        Executors.newSingleThreadExecutor { Thread(null, it, "python", PYTHON_STACK) }.asCoroutineDispatcher()
+    // A game's analysis takes half a minute, and a page's photo is read for seconds; they run here so the screens' calls
+    // on "python" never wait for them.
     private val analysisDispatcher =
-        Executors.newSingleThreadExecutor { Thread(it, "python-analysis") }.asCoroutineDispatcher()
+        Executors.newSingleThreadExecutor { Thread(null, it, "python-analysis", PYTHON_STACK) }.asCoroutineDispatcher()
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val main = Handler(Looper.getMainLooper())
 

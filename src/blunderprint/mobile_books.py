@@ -50,7 +50,7 @@ REPLACE_TEXT = "Scanning it again replaces the positions. Your answers stay."
 SAVED_TEXT = "The photo is deleted from this phone."
 POSITION_SUB = "Play it out: moves are free here, nothing is scored."
 HINT = "Make your move on the screen. One try."
-BOOKLET = "Wrong ones come back in your drill."
+BOOKLET = "Wrong ones stay on the page, to redo."
 COMES_BACK = "Comes back in your drill tomorrow."
 SOUND_GRADE = "Counts as Hard: back {when}."  # when: the Drill's schedule for a Hard answer (training.days_text)
 MISSED_BACK = "The {n} you missed come back in your drill."
@@ -349,6 +349,20 @@ def _fens(s: _Scan) -> list[str]:
     return [_position(d).fen() for d in s.diagrams if not d.out]
 
 
+def _read_text(n: int, statuses: list[str], to_check: list[int]) -> str:
+    """'1 read. 2 to check: 7 and 11.', 'All 10 read.', '6 read. 4 left out.' (both parts when some are left out too)."""
+    read, out = statuses.count("read"), statuses.count("out")
+    if to_check:
+        parts = [f"{read} read. {len(to_check)} to check: {_join([str(i) for i in to_check])}."]
+    elif out:
+        parts = [f"{read} read."]
+    else:
+        return f"All {n} read."
+    if out:
+        parts.append(f"{out} left out.")
+    return " ".join(parts)
+
+
 def _scan_screen(s: _Scan) -> dict:
     """The scan screen: the diagrams in a grid, the book and page to save to, and what to do next."""
     con = db.db()
@@ -363,15 +377,14 @@ def _scan_screen(s: _Scan) -> dict:
         error = {"title": NO_DIAGRAMS, "text": NO_DIAGRAMS_TEXT,
                  "buttons": [{"id": "retake", "label": RETAKE}, {"id": "cancel", "label": CANCEL}]}
     else:
-        text = (f"{statuses.count('read')} read. {len(to_check)} to check: "
-                f"{_join([str(i) for i in to_check])}." if to_check else f"All {n} read.")
+        text = _read_text(n, statuses, to_check)
     if blurry and not s.by_hand:
         state = "blurry"
         error = {"title": f"{_plural(n, 'diagram')} found, {blurry} too blurry to read", "text": BLURRY_TEXT,
                  "buttons": [{"id": "retake", "label": RETAKE}, {"id": "check", "label": CHECK_BY_HAND}]}
     return {
         "state": state,
-        "title": NO_DIAGRAMS if n == 0 else f"{_plural(n, 'diagram')} found",
+        "title": SCAN if n == 0 else f"{_plural(n, 'diagram')} found",
         "text": text,
         "diagrams": [{"n": i, "board": _board(_position(d)), "status": st,
                       "turn": "white" if d.turn == chess.WHITE else "black"}
@@ -388,7 +401,7 @@ def _scan_screen(s: _Scan) -> dict:
         "primary": {"id": "check", "label": f"Check {_plural(len(to_check), 'diagram')}"} if to_check
         else {"id": "save", "label": "Save page"},
         "retake": RETAKE,
-        "problem": _check_problem(s),
+        "problem": "" if n == 0 else _blocker(s, con),
     }
 
 
@@ -396,7 +409,7 @@ def _next_target(s: _Scan) -> tuple[str, int]:
     """Where Next goes from the fix screen: ('square', index) in this diagram, ('diagram', n), or ('done', 0)."""
     d = _diagram(s, s.n)
     cur = -1 if s.square is None else s.square
-    candidates = [i for i in d.marked() if i != s.square]
+    candidates = [] if d.out else [i for i in d.marked() if i != s.square]  # a left-out diagram has no squares to check
     if candidates:
         later = [i for i in candidates if i > cur]
         return "square", (later or candidates)[0]
@@ -413,7 +426,12 @@ def _fix(s: _Scan) -> dict:
     marked = d.marked()
     sq = s.square
     reason = "" if d.out else _reason(_position(d))
-    text = f"{_name(sq)}: we read {_article(d.read[sq])}, {round(d.confidence[sq] * 100)} % sure." if sq is not None else ""
+    if sq is None:
+        text = ""
+    elif sq in d.checked:  # set by you: the line names the new piece, not the reader's read
+        text = f"{_name(sq)}: now {_article(d.pieces[sq])}."
+    else:
+        text = f"{_name(sq)}: we read {_article(d.read[sq])}, {round(d.confidence[sq] * 100)} % sure."
     kind, value = _next_target(s)
     if kind == "square":
         following = {"id": "square", "label": f"Next: {_name(value)}"}
@@ -426,7 +444,8 @@ def _fix(s: _Scan) -> dict:
         "n": n,
         "title": f"Diagram {n} of {len(s.diagrams)}",
         "sub": f"{_plural(len(marked), 'square')} to check" if marked else "Looks right",
-        "board": _board(_position(d), fill={sq: board_svg.SELECTED_FILL} if sq is not None else None),
+        # board_svg fills by python-chess square (0 = a1); the reader's index counts from a8, so map it
+        "board": _board(_position(d), fill={diagrams.square_at(sq): board_svg.SELECTED_FILL} if sq is not None else None),
         "square": _name(sq) if sq is not None else "",
         "text": text,
         "ask": ASK,
@@ -574,15 +593,16 @@ def _book_uid(s: _Scan, con: sqlite3.Connection) -> str:
     return (books.find_by_name(con, name) or "") if name else ""
 
 
-def _save_problem(s: _Scan, con: sqlite3.Connection) -> str:
-    """What stops the page being saved, '' when nothing does."""
+def _blocker(s: _Scan, con: sqlite3.Connection) -> str:
+    """What stops the page being saved, in the order the screen asks: the diagrams, then the book, the page number and
+    one diagram kept in. '' when nothing does. The scan screen shows it, and Save gives the same words."""
+    problem = _check_problem(s)
+    if problem:
+        return problem
     if not _book_uid(s, con) and not s.new_book.strip():
         return CHOOSE_BOOK
     if s.page is None:
         return TYPE_PAGE
-    problem = _check_problem(s)
-    if problem:
-        return problem
     return "" if _fens(s) else KEEP_ONE
 
 
@@ -599,7 +619,7 @@ def scan_save(replace: bool = False) -> dict:
     global _scan
     s = _need()
     con = db.db()
-    problem = _save_problem(s, con)
+    problem = _blocker(s, con)
     if problem:
         return _save_out(False, problem=problem)
     book_uid = _book_uid(s, con)
@@ -838,11 +858,11 @@ def exercise_move(uci: str) -> dict:
     if x.task == books.POSITIONS:
         x.board.push(move)
         return _view(x)
+    if x.task == books.OTHER:  # the answer booklet judges it: no engine here
+        x.tried, x.mark = move, True
+        return _view(x)
     try:
         before, best = _evaluate(x)
-        if x.task == books.OTHER:
-            x.tried, x.solution, x.mark = move, x.solution or best, True
-            return _view(x)
         attempt = analysis.check_attempt(phone.engine(), x.row["fen"], move, target_uci=(x.solution or best) or None,
                                          before_cp=before)
     except Exception as exc:  # the move doesn't count: the exercise stays open
@@ -865,15 +885,11 @@ def exercise_skip() -> dict:
 
 @phone.answer
 def exercise_show() -> dict:
-    """Show the answer, with no move (an answer-booklet exercise): the mark shows, the solution is kept for the drill."""
+    """Show the answer, with no move (an answer-booklet exercise): the mark shows. No engine: the booklet has the answer."""
     x = _current()
     if x.row is None or x.answered or x.mark or x.task != books.OTHER:
         return _view(x)
-    try:
-        _before, best = _evaluate(x)
-    except Exception as exc:
-        return _view(x, error=f"Couldn't check the move: {exc}")
-    x.solution, x.mark = x.solution or best, True
+    x.mark = True
     return _view(x)
 
 
