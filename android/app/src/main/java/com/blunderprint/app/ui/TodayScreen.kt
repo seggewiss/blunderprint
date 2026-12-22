@@ -46,8 +46,8 @@ import kotlin.math.max
 
 /**
  * The Today screen: the hero box with Start training ([onStartTraining]), the games line, the day's tasks (ticking
- * one calls [onTick]), the week's progress and the focus. The places bar at the bottom opens Train, Games and Plan
- * with [onTrain], [onGames] and [onPlan]. [today] is null while loading.
+ * one calls [onTick]), the week's progress and the focus. The places bar at the bottom opens Train, Games, Progress and
+ * Plan with [onTrain], [onGames], [onProgress] and [onPlan]. [today] is null while loading.
  */
 @Composable
 fun TodayScreen(
@@ -57,6 +57,7 @@ fun TodayScreen(
     onStartTraining: () -> Unit,
     onTrain: () -> Unit,
     onGames: () -> Unit,
+    onProgress: () -> Unit,
     onPlan: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
@@ -171,7 +172,14 @@ fun TodayScreen(
             }
         }
     }
-    PlacesBar(selected = Place.TODAY, onToday = {}, onTrain = onTrain, onGames = onGames, onPlan = onPlan)
+    PlacesBar(
+        selected = Place.TODAY,
+        onToday = {},
+        onTrain = onTrain,
+        onGames = onGames,
+        onProgress = onProgress,
+        onPlan = onPlan,
+    )
     }
 }
 

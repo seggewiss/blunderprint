@@ -780,4 +780,95 @@ class JsonTest {
         assertNull(failed.gameId)
         assertEquals(Problem("error", "Gone."), failed.problem)
     }
+
+    @Test
+    fun progressWithTilesChartsAndRecentMistakes() {
+        val progress = parseProgress(
+            """{"title": "Progress", "scope": {"head": "All 20 games count.", "rest": "", "change": "Change on your PC: Plan › Games that count."},
+                "tcs": [{"id": "all", "label": "All types"}, {"id": "rapid", "label": "Rapid"}], "tc": "rapid",
+                "ranges": [{"id": 20, "label": "Last 20 games"}, {"id": 0, "label": "All games"}], "last": 20,
+                "empty": null, "coach": {"title": "Coach's review", "headline": "Stop hanging pieces", "date": "21 Dec", "button": "Read it"},
+                "tiles": [{"title": "Accuracy", "value": "81%", "sub": "▲ 1.2 vs previous 20", "good": true},
+                          {"title": "Blunders per game", "value": "–", "sub": "", "good": null}],
+                "rating": {"title": "Rating over time", "text": "t", "series": [{"name": "Rapid", "color": "#338ced",
+                    "points": [[0.0, 1500, "2026-12-01"], [4.5, 1520, "2026-12-05"]]}]},
+                "errors": {"title": "Errors per game", "text": "t", "series": []},
+                "accuracy": {"title": "Accuracy", "text": "t", "series": []},
+                "bars": [{"id": "cats", "title": "Your mistake types", "text": "t", "empty": "",
+                          "rows": [{"label": "Hung a piece", "value": 3.0, "text": "3 of 9 errors (33%)"}]}],
+                "openings": {"title": "Openings", "text": "t", "rows": [{"title": "Sicilian", "line": "White · 4 games"}]},
+                "recent": {"title": "Recent mistakes and blunders", "text": "t", "rows": [
+                    {"title": "21 Dec · Alex", "line": "3.Nf3  Hung a piece · better was Nc3", "game_id": 42, "ply": 4,
+                     "color": "#dc3c3d"}]}}"""
+        )
+        assertNull(progress.problem)
+        assertEquals(Choice("rapid", "Rapid"), progress.tcs[1])
+        assertEquals("rapid", progress.tc)
+        assertEquals(RangeChoice(0, "All games"), progress.ranges[1])
+        assertNull(progress.empty)
+        assertEquals("Read it", progress.coach?.button)
+        assertEquals(ProgressTile("Accuracy", "81%", "▲ 1.2 vs previous 20", true), progress.tiles[0])
+        assertNull(progress.tiles[1].good)
+        val line = progress.rating?.series?.single()
+        assertEquals("#338ced", line?.color)
+        assertEquals(ChartPoint(4.5, 1520.0, "2026-12-05"), line?.points?.get(1))
+        assertTrue(progress.errors?.series?.isEmpty() == true)
+        assertEquals(BarRow("Hung a piece", 3.0, "3 of 9 errors (33%)"), progress.bars[0].rows[0])
+        assertEquals("Sicilian", progress.openings?.rows?.get(0)?.title)
+        val mistake = progress.recent?.rows?.get(0)
+        assertEquals(42, mistake?.gameId)
+        assertEquals(4, mistake?.ply)
+    }
+
+    @Test
+    fun progressWithoutReviewAndAnEmptyState() {
+        val progress = parseProgress(
+            """{"title": "Progress", "scope": {"head": "", "rest": "", "change": ""}, "tcs": [], "tc": "all",
+                "ranges": [], "last": 20, "empty": {"title": "No analysed games yet", "text": "Progress fills in."},
+                "coach": {"title": "No review yet", "text": "Your PC's coach writes one."}, "tiles": [],
+                "rating": {"title": "Rating over time", "text": "t", "series": []}, "bars": [], "openings": {"title": "Openings", "text": "t", "rows": []},
+                "recent": {"title": "Recent", "text": "t", "rows": []}}"""
+        )
+        assertEquals("No analysed games yet", progress.empty?.title)
+        assertEquals("", progress.coach?.button)
+        assertEquals("", progress.coach?.headline)
+        assertTrue(progress.recent?.rows?.isEmpty() == true)
+    }
+
+    @Test
+    fun coachReviewWithSpansChangesAndOlder() {
+        val review = parseCoachReview(
+            """{"title": "Coach's review", "date": "21 Dec", "headline": "Calm down in the middlegame",
+                "assessment": [[["", "You **drop** pieces"], ["b", " when ahead."]], [["", "Second paragraph."]]],
+                "weaknesses": [{"n": 1, "title": "Hanging pieces", "evidence": "3 times", "fix": "Check each move"}],
+                "week": {"title": "THIS WEEK", "focus": "Look for loose pieces", "theme": "Puzzle theme: fork"},
+                "changes": {"title": "SUGGESTED PLAN CHANGES", "rows": [{"summary": "Add a fork drill", "reason": "Often missed",
+                    "detail": "Five a day", "state": "Apply it on your PC"}]},
+                "phase": {"title": "TRAINING PHASE", "text": "Stay in Phase 2: Tactics. Keep going."},
+                "resources": null, "older": [{"uid": "abc", "date": "14 Dec", "headline": "Earlier"}]}"""
+        )
+        assertNull(review.problem)
+        assertEquals(2, review.assessment.size)
+        assertEquals(listOf("" to "You **drop** pieces", "b" to " when ahead."), review.assessment[0])
+        assertEquals(Weakness(1, "Hanging pieces", "3 times", "Check each move"), review.weaknesses[0])
+        assertEquals("Puzzle theme: fork", review.week?.theme)
+        assertEquals("Apply it on your PC", review.changes?.rows?.get(0)?.state)
+        assertNull(review.resources)
+        assertEquals(OlderReview("abc", "14 Dec", "Earlier"), review.older[0])
+    }
+
+    @Test
+    fun coachReviewErrorAndWidget() {
+        val none = parseCoachReview("""{"error": "none", "text": "There's no coach review yet."}""")
+        assertEquals(Problem("none", "There's no coach review yet."), none.problem)
+        assertTrue(none.assessment.isEmpty())
+
+        val widget = parseWidget("""{"title": "Blunderprint", "cards": "6 cards due", "tasks": "1 of 3 tasks done today"}""")
+        assertNull(widget.problem)
+        assertEquals("1 of 3 tasks done today", widget.tasks)
+
+        val failed = parseWidget("""{"error": "error", "text": "Gone."}""")
+        assertEquals(Problem("error", "Gone."), failed.problem)
+        assertEquals("", failed.cards)
+    }
 }

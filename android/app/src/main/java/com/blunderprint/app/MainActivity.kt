@@ -35,6 +35,7 @@ import com.blunderprint.app.ui.BackgroundColor
 import com.blunderprint.app.ui.BlunderprintTheme
 import com.blunderprint.app.ui.BookScreen
 import com.blunderprint.app.ui.BooksScreen
+import com.blunderprint.app.ui.CoachReviewScreen
 import com.blunderprint.app.ui.ConfirmDialog
 import com.blunderprint.app.ui.DownloadScreen
 import com.blunderprint.app.ui.DrillScreen
@@ -49,6 +50,7 @@ import com.blunderprint.app.ui.PhotoSheet
 import com.blunderprint.app.ui.PlanScreen
 import com.blunderprint.app.ui.PlayScreen
 import com.blunderprint.app.ui.ProgressColor
+import com.blunderprint.app.ui.ProgressScreen
 import com.blunderprint.app.ui.PuzzlesScreen
 import com.blunderprint.app.ui.RecordScreen
 import com.blunderprint.app.ui.ScanScreen
@@ -72,7 +74,10 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /** The screens of the phone app. */
-private enum class Screen { JOIN, TYPE, DOWNLOADING, TODAY, SYNC, TRAIN, DRILL, PUZZLES, ENDGAMES, DONE, GAMES, GAME, PLAN, PLAY, BOOKS, BOOK, SCAN, FIX, EXERCISE, SETUP, RECORD }
+private enum class Screen {
+    JOIN, TYPE, DOWNLOADING, TODAY, SYNC, TRAIN, DRILL, PUZZLES, ENDGAMES, DONE, GAMES, GAME, PROGRESS, REVIEW, PLAN, PLAY,
+    BOOKS, BOOK, SCAN, FIX, EXERCISE, SETUP, RECORD,
+}
 
 /** What the Pegasus follows on the open board screen: its position, the move that led there, and whether the user may move. */
 private data class BoardShown(val fen: String, val last: String, val interactive: Boolean)
@@ -91,16 +96,23 @@ class MainActivity : ComponentActivity() {
     /** A tap on the Play notification while the app is open: the Play screen is asked for. */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.getStringExtra(EXTRA_OPEN) == OPEN_PLAY) playRequests.value++
+        when (intent.getStringExtra(EXTRA_OPEN)) {
+            OPEN_PLAY -> playRequests.value++
+            OPEN_TODAY -> todayRequests.value++
+        }
     }
 
     companion object {
-        /** The intent extra that names the screen to open from a notification, and its value for Play. */
+        /** The intent extra that names the screen to open from a notification or the home-screen card, and its values. */
         const val EXTRA_OPEN = "open"
         const val OPEN_PLAY = "play"
+        const val OPEN_TODAY = "today"
 
         /** Counts the taps on the Play notification while the app is open; each one opens the Play screen. */
         val playRequests = MutableStateFlow(0)
+
+        /** Counts the taps on the home-screen card while the app is open; each one opens Today. */
+        val todayRequests = MutableStateFlow(0)
     }
 
     /** The whole app: picks the screen and runs the actions behind it. */
@@ -156,6 +168,12 @@ class MainActivity : ComponentActivity() {
         var plan by remember { mutableStateOf<PlanView?>(null) }
         var analysis by remember { mutableStateOf<AnalysisSettings?>(null) }
 
+        // Progress: its view, the time control and range it shows (kept when it's left), and the coach's review to read.
+        var progress by remember { mutableStateOf<ProgressView?>(null) }
+        var progressTc by remember { mutableStateOf("all") }
+        var progressLast by remember { mutableIntStateOf(20) }
+        var review by remember { mutableStateOf<CoachReview?>(null) }
+
         // Books: the books, an open book, the read page (null while its photo reads), its last save, a diagram to
         // check, and an exercise. [photoPage] is the page number that a scan after an exercise's done card sets.
         var books by remember { mutableStateOf<BooksView?>(null) }
@@ -185,6 +203,8 @@ class MainActivity : ComponentActivity() {
         val boardTick by Pegasus.changes.collectAsState()
         val playRequest by playRequests.collectAsState()
         val seenPlayRequest = remember { playRequests.value }
+        val todayRequest by todayRequests.collectAsState()
+        val seenTodayRequest = remember { todayRequests.value }
         val openPlay = remember { this@MainActivity.intent?.getStringExtra(EXTRA_OPEN) == OPEN_PLAY }
 
         // One sync round. If the backend dropped this phone, show the removed join screen and return false.
@@ -225,6 +245,7 @@ class MainActivity : ComponentActivity() {
                 Screen.SYNC -> syncState = Core.syncScreen(false)
                 Screen.GAMES -> gamesList = Core.gamesScreen(gamesShow, gamesQuery)
                 Screen.PLAN -> plan = Core.planScreen()
+                Screen.PROGRESS -> progress = Core.progressScreen(progressTc, progressLast)
                 else -> Unit
             }
         }
@@ -270,7 +291,11 @@ class MainActivity : ComponentActivity() {
         }
 
         // An answer, attempt or finished session is written to the phone's log: a sync round soon.
-        fun answered() = SyncWorker.soon(this@MainActivity)
+        // The home-screen card shows the drill's count and the tasks, so it is asked to update too.
+        fun answered() {
+            SyncWorker.soon(this@MainActivity)
+            TodayWidget.refresh(this@MainActivity)
+        }
 
         // The Session done screen. Train 10 min joins the drill's summary and the puzzles' with " · ".
         fun showDone(heading: String, summary: String, logged: String, more: String) {
@@ -536,6 +561,24 @@ class MainActivity : ComponentActivity() {
         suspend fun setAnalysis(on: Boolean) {
             analysis = Core.analysisEnable(on)
             if (on) AnalysisWorker.schedule(this@MainActivity) else AnalysisWorker.cancel(this@MainActivity)
+        }
+
+        // Reloads the Progress with its time control and range.
+        suspend fun reloadProgress() {
+            progress = Core.progressScreen(progressTc, progressLast)
+        }
+
+        // Opens the coach's review: the latest one ("" ) or the one with [uid]. It shows a spinner until it's read.
+        suspend fun openReview(uid: String) {
+            review = null
+            screen = Screen.REVIEW
+            review = Core.coachReview(uid)
+        }
+
+        // Opens a game at [ply] (a recent mistake of the Progress): the game is opened, then its move at that ply is shown.
+        suspend fun openGameAt(id: Int, ply: Int) {
+            openGame(id)
+            game = Core.gameGoto(ply)
         }
 
         // The board line under a board screen: the board's settings when it's connected, else connecting to it.
@@ -908,6 +951,7 @@ class MainActivity : ComponentActivity() {
                 Screen.PLAY -> playSetup = Core.playScreen()
                 Screen.GAMES -> reloadGames()
                 Screen.PLAN -> plan = Core.planScreen()
+                Screen.PROGRESS -> reloadProgress()
                 Screen.BOOKS -> books = Core.booksScreen()
                 else -> Unit
             }
@@ -978,6 +1022,11 @@ class MainActivity : ComponentActivity() {
         // A tap on the Play notification while the app is open opens the Play screen.
         LaunchedEffect(playRequest) {
             if (playRequest != seenPlayRequest && screen != null) screen = Screen.PLAY
+        }
+
+        // A tap on the home-screen card while the app is open opens Today.
+        LaunchedEffect(todayRequest) {
+            if (todayRequest != seenTodayRequest && screen != null) screen = Screen.TODAY
         }
 
         // A drill, puzzle or endgame answer that says "then": the core's next move comes after its delay.
@@ -1052,6 +1101,7 @@ class MainActivity : ComponentActivity() {
                     onStartTraining = { scope.launch { startTraining() } },
                     onTrain = { screen = Screen.TRAIN },
                     onGames = { screen = Screen.GAMES },
+                    onProgress = { screen = Screen.PROGRESS },
                     onPlan = { screen = Screen.PLAN },
                 )
                 Screen.SYNC -> SyncScreen(
@@ -1080,6 +1130,7 @@ class MainActivity : ComponentActivity() {
                     onTakeBack = { scope.launch { takeBoardBack() } },
                     onToday = { screen = Screen.TODAY },
                     onGames = { screen = Screen.GAMES },
+                    onProgress = { screen = Screen.PROGRESS },
                     onPlan = { screen = Screen.PLAN },
                 )
                 Screen.DRILL -> DrillScreen(
@@ -1176,6 +1227,7 @@ class MainActivity : ComponentActivity() {
                     onToastShown = { gamesToast = null },
                     onToday = { screen = Screen.TODAY },
                     onTrain = { screen = Screen.TRAIN },
+                    onProgress = { screen = Screen.PROGRESS },
                     onPlan = { screen = Screen.PLAN },
                 )
                 Screen.GAME -> GameScreen(
@@ -1215,6 +1267,29 @@ class MainActivity : ComponentActivity() {
                     onToday = { screen = Screen.TODAY },
                     onTrain = { screen = Screen.TRAIN },
                     onGames = { screen = Screen.GAMES },
+                    onProgress = { screen = Screen.PROGRESS },
+                )
+                Screen.PROGRESS -> ProgressScreen(
+                    view = progress,
+                    onTimeControl = { tc ->
+                        progressTc = tc
+                        scope.launch { reloadProgress() }
+                    },
+                    onRange = { last ->
+                        progressLast = last
+                        scope.launch { reloadProgress() }
+                    },
+                    onCoach = { scope.launch { openReview("") } },
+                    onRecent = { id, ply -> scope.launch { openGameAt(id, ply) } },
+                    onToday = { screen = Screen.TODAY },
+                    onTrain = { screen = Screen.TRAIN },
+                    onGames = { screen = Screen.GAMES },
+                    onPlan = { screen = Screen.PLAN },
+                )
+                Screen.REVIEW -> CoachReviewScreen(
+                    review = review,
+                    onBack = { screen = Screen.PROGRESS },
+                    onOlder = { uid -> scope.launch { openReview(uid) } },
                 )
                 Screen.BOOKS -> BooksScreen(
                     view = books,
@@ -1398,13 +1473,18 @@ class MainActivity : ComponentActivity() {
                 screen = if (screen == Screen.TYPE) Screen.JOIN else Screen.TODAY
             }
 
-            BackHandler(enabled = screen == Screen.GAMES || screen == Screen.GAME || screen == Screen.PLAN) {
-                if (screen == Screen.GAME) {
-                    game = null
-                    gameCategories = null
-                    screen = Screen.GAMES
-                } else {
-                    screen = Screen.TODAY
+            BackHandler(
+                enabled = screen == Screen.GAMES || screen == Screen.GAME || screen == Screen.PLAN ||
+                    screen == Screen.PROGRESS || screen == Screen.REVIEW,
+            ) {
+                when (screen) {
+                    Screen.GAME -> {
+                        game = null
+                        gameCategories = null
+                        screen = Screen.GAMES
+                    }
+                    Screen.REVIEW -> screen = Screen.PROGRESS
+                    else -> screen = Screen.TODAY
                 }
             }
 

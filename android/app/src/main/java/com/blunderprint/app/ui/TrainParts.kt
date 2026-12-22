@@ -43,8 +43,8 @@ import com.blunderprint.app.Spans
 import com.blunderprint.app.Turn
 import com.blunderprint.app.Verdict
 
-/** The four places of the bar at the bottom of Today, Train, Games and Plan. */
-enum class Place { TODAY, TRAIN, GAMES, PLAN }
+/** The five places of the bar at the bottom of Today, Train, Games, Progress and Plan. */
+enum class Place { TODAY, TRAIN, GAMES, PROGRESS, PLAN }
 
 /**
  * The top line of a session: [text] (the counter, or the screen's name), then × ([close] true, "Leave the session")
@@ -193,13 +193,14 @@ fun CategoryBox(category: Category) {
     }
 }
 
-/** The bar of places at the bottom of Today, Train, Games and Plan. [selected] is the place shown. */
+/** The bar of places at the bottom of Today, Train, Games, Progress and Plan. [selected] is the place shown. */
 @Composable
 fun PlacesBar(
     selected: Place,
     onToday: () -> Unit,
     onTrain: () -> Unit,
     onGames: () -> Unit,
+    onProgress: () -> Unit,
     onPlan: () -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().background(SurfaceColor)) {
@@ -224,6 +225,13 @@ fun PlacesBar(
                 icon = R.drawable.ic_games,
                 selected = selected == Place.GAMES,
                 onClick = onGames,
+                modifier = Modifier.weight(1f),
+            )
+            PlaceItem(
+                label = "Progress",
+                icon = R.drawable.ic_progress,
+                selected = selected == Place.PROGRESS,
+                onClick = onProgress,
                 modifier = Modifier.weight(1f),
             )
             PlaceItem(

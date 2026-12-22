@@ -52,6 +52,7 @@ fun PlanScreen(
     onToday: () -> Unit,
     onTrain: () -> Unit,
     onGames: () -> Unit,
+    onProgress: () -> Unit,
 ) {
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(plan) {
@@ -68,6 +69,7 @@ fun PlanScreen(
                 onToday = onToday,
                 onTrain = onTrain,
                 onGames = onGames,
+                onProgress = onProgress,
                 onPlan = {},
             )
         },
