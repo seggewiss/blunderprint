@@ -369,12 +369,15 @@ object Core {
     suspend fun planTick(taskId: Int, date: String, done: Boolean): PlanView =
         parsePlan(call(PLAN, "plan_tick", taskId, date, done))
 
+    /** Puts a slow game and its analysis on every day of the week, or takes them off again. */
+    suspend fun planDaily(on: Boolean): PlanView = parsePlan(call(PLAN, "plan_daily", on))
+
     /** Ticks a milestone off by hand, or takes the tick back. */
     suspend fun planMilestone(id: Int, done: Boolean): PlanView = parsePlan(call(PLAN, "plan_milestone", id, done))
 
     // ---- Exercises on your own games (blunderprint.mobile_own)
 
-    /** Opens "playout", "hanging" or "spot"; [gameId] opens that game's "spot" at once. */
+    /** Opens "playout", "hanging" or "spot"; [gameId] opens that game's "playout" or "spot" at once. */
     suspend fun ownOpen(kind: String, gameId: Int = 0): OwnView = parseOwn(call(OWN, "own_open", kind, gameId))
 
     suspend fun ownButton(id: String): OwnView = parseOwn(call(OWN, "own_button", id))

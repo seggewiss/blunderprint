@@ -30,6 +30,25 @@ class JsonTest {
     }
 
     @Test
+    fun todayWithAPickAndATaskThatStartsSomething() {
+        val today = parseToday(
+            """{"tasks": [{"id": 3, "title": "Daily game (15+10)", "minutes": 30, "done": false, "line": "15+10 or longer.",
+                           "action": {"kind": "play", "label": "Play", "game_id": 0}},
+                          {"id": 4, "title": "Endgame", "minutes": 20, "done": false, "line": "", "action": null}],
+                "pick": {"kind": "playout", "title": "Play it out", "line": "Win it this time.", "minutes_text": "10 min",
+                         "button": "Start", "game_id": 27, "done": false}}"""
+        )
+        assertEquals(TaskAction("play", "Play", 0), today.tasks[0].action)
+        assertEquals("15+10 or longer.", today.tasks[0].line)
+        assertNull(today.tasks[1].action)
+        assertEquals(DayPick("playout", "Play it out", "Win it this time.", "10 min", "Start", 27, false), today.pick)
+        assertNull(parseToday("""{"pick": null}""").pick)
+        val plan = parsePlan("""{"daily": {"title": "A 15+10 game every day", "text": "Adds it.", "on": true}}""")
+        assertEquals(DailyGame("A 15+10 game every day", "Adds it.", true), plan.daily)
+        assertNull(parsePlan("{}").daily)
+    }
+
+    @Test
     fun screenKeepsRowOrder() {
         val screen = parseScreen(
             """{"badge": "Connected", "style": "badgeGood", "text": "Synced", "button": "Sync now",

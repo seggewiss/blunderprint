@@ -31,7 +31,18 @@ data class SyncScreen(
 )
 
 /** One task of today's plan. */
-data class PlanTask(val id: Int, val title: String, val minutes: Int, val done: Boolean)
+data class PlanTask(
+    val id: Int, val title: String, val minutes: Int, val done: Boolean, val line: String = "", val action: TaskAction? = null,
+)
+
+/** What a task's button does: [kind] "play", "game" (open [gameId]) or "spot" (go through [gameId]). */
+data class TaskAction(val kind: String, val label: String, val gameId: Int)
+
+/** Picked for you: the exercise of the day, why, its length, and its button ("" when it's done). */
+data class DayPick(
+    val kind: String, val title: String, val line: String, val minutesText: String, val button: String, val gameId: Int,
+    val done: Boolean,
+)
 
 /** Your best move of the week on Today: its card's [title], [text] and [line], and the game and move ([at]) it opens. */
 data class BestMove(val title: String, val text: String, val line: String, val gameId: Int, val at: Int)
@@ -44,6 +55,7 @@ data class Today(
     val date: String, val heroTitle: String, val heroLine: String, val due: Int, val gamesLine: String,
     val tasks: List<PlanTask>, val restDay: String, val weekLine: String, val weekMinutes: Int, val weekGoal: Int,
     val focusTitle: String, val focusText: String, val problem: Problem?, val bestMove: BestMove? = null,
+    val pick: DayPick? = null,
 )
 
 /** Styled text from the core: [style, text] pairs. Styles are words: "b" bold, and one colour (good, warning, ...). */
@@ -414,7 +426,11 @@ data class PlanView(
     val problem: Problem? = null,
     val booksLine: String = "",
     val milestones: Milestones? = null,
+    val daily: DailyGame? = null,
 )
+
+/** The switch for a slow game every day: its title, its text and whether it's on. */
+data class DailyGame(val title: String, val text: String, val on: Boolean)
 
 /**
  * One milestone: its title, its line ("Done 14 Dec", "9 of 30 analysed" or ""), and whether you tick it here. One the
@@ -534,7 +550,16 @@ internal fun parseToday(json: String): Today {
         )
     }
     val tasks = o.optJSONArray("tasks").objects().map { t ->
-        PlanTask(id = t.optInt("id"), title = t.optString("title"), minutes = t.optInt("minutes"), done = t.optBoolean("done"))
+        PlanTask(
+            id = t.optInt("id"),
+            title = t.optString("title"),
+            minutes = t.optInt("minutes"),
+            done = t.optBoolean("done"),
+            line = t.optString("line"),
+            action = t.optJSONObject("action")?.let { a ->
+                TaskAction(kind = a.optString("kind"), label = a.optString("label"), gameId = a.optInt("game_id"))
+            },
+        )
     }
     return Today(
         date = o.optString("date"),
@@ -557,6 +582,17 @@ internal fun parseToday(json: String): Today {
                 line = m.optString("line"),
                 gameId = m.optInt("game_id"),
                 at = m.optInt("at"),
+            )
+        },
+        pick = o.optJSONObject("pick")?.let { p ->
+            DayPick(
+                kind = p.optString("kind"),
+                title = p.optString("title"),
+                line = p.optString("line"),
+                minutesText = p.optString("minutes_text"),
+                button = p.optString("button"),
+                gameId = p.optInt("game_id"),
+                done = p.optBoolean("done"),
             )
         },
     )
@@ -1005,6 +1041,9 @@ internal fun parsePlan(json: String): PlanView {
         footer = o.optString("footer"),
         toast = o.optString("toast"),
         booksLine = o.optString("books_line"),
+        daily = o.optJSONObject("daily")?.let { d ->
+            DailyGame(title = d.optString("title"), text = d.optString("text"), on = d.optBoolean("on"))
+        },
         milestones = o.optJSONObject("milestones")?.let { m ->
             Milestones(
                 title = m.optString("title"),

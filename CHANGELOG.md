@@ -8,6 +8,10 @@ All notable changes to Blunderprint are listed here. The format follows
 
 ### Added
 
+- Phone: *Picked for you* on Today: one of *Play it out*, *What's hanging?* and *Where did it go wrong?* a day, chosen
+  from what your games show you need and how long ago you last did it, with the reason.
+- Phone: *A 15+10 game every day* in Plan puts a slow game and its analysis on every day. On Today both have a button
+  that starts them, and they tick themselves; a game you didn't analyse stays open for two days.
 - Phone: *Winning and lost positions* in Progress: how many of the games you were clearly winning you won, and how many
   lost ones you saved, with the games to tap.
 - Phone: *Train › Play it out*: play on from the winning positions in games you didn't win, against Stockfish, until you

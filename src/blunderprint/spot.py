@@ -8,7 +8,7 @@ import dataclasses
 import json
 import sqlite3
 
-from . import own, stats
+from . import db, own, stats
 
 ERRORS = ("mistake", "blunder")
 CAUGHT, MISSED, SMALL, FINE = "caught", "missed", "small", "fine"
@@ -69,6 +69,7 @@ def finish(con: sqlite3.Connection, g: sqlite3.Row, flagged: set[int], found: li
     right = caught == errors and all(f.what != FINE for f in found)
     row = attempt(con, g["hash"])
     assert row is not None
-    con.execute("UPDATE own_attempts SET success=?, score=?, total=?, seconds=? WHERE id=?",
-                (int(right), caught, errors, seconds, row["id"]))
+    # the day it was finished, also when it was started the day before
+    con.execute("UPDATE own_attempts SET success=?, score=?, total=?, seconds=?, date=? WHERE id=?",
+                (int(right), caught, errors, seconds, db.today(), row["id"]))
     con.commit()

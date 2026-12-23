@@ -63,6 +63,7 @@ fun PlayScreen(
     onChessCom: () -> Unit,
     onBoardLine: () -> Unit,
     onRecord: () -> Unit,
+    backLabel: String = "Back to Train",
 ) {
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         Column(
@@ -72,7 +73,7 @@ fun PlayScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            BackBar(title = setup?.title.orEmpty(), backLabel = "Back to Train", onBack = onBack)
+            BackBar(title = setup?.title.orEmpty(), backLabel = backLabel, onBack = onBack)
             val current = view
             if (current == null || current.state == "idle") {
                 if (setup == null) {

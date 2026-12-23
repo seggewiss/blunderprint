@@ -1,12 +1,13 @@
-"""The phone's Plan screen: this week's tasks day by day, ticked off here or on the PC, and this week's focus. Changing
-the week stays on the PC (the footer says so). A day that's still to come has no tick box. Ticks write training_log the
-way mobile.tick does for today. Every public function returns a JSON string (phone.answer). No Qt here."""
+"""The phone's Plan screen: this week's tasks day by day, ticked off here or on the PC, and this week's focus. The
+switch for a daily game (daily.py) is the one change to the week made here; the rest stays on the PC (the footer
+says so). A day that's still to come has no tick box. Ticks write training_log the way mobile.tick does for today.
+Every public function returns a JSON string (phone.answer). No Qt here."""
 from __future__ import annotations
 
 import datetime as dt
 import sqlite3
 
-from . import books, coach, db, milestones, phone, plan, praise, puzzles, scope, stats
+from . import books, coach, daily, db, milestones, phone, plan, praise, puzzles, scope, stats
 
 FOOTER = "Change your week on your PC: Plan › Week."
 THEME_BUTTON = "10 puzzles on this theme"
@@ -72,6 +73,7 @@ def _milestones(con: sqlite3.Connection, phase: int) -> dict:
 def _screen(con: sqlite3.Connection, toast: str = "") -> dict:
     today = _today()
     phase = int(db.get("phase", con) or 1)
+    daily.settle(con, today)
     reached = milestones.tick_reached(con, phase)
     if reached and not toast:
         toast = f"Milestone reached: {reached[0]}"
@@ -103,6 +105,7 @@ def _screen(con: sqlite3.Connection, toast: str = "") -> dict:
         "sub": f"Your week · {stats.planned_week(con)} min",
         "focus": _focus(con),
         "days": days,
+        "daily": daily.switch(con),
         "books_line": books.next_line(con),
         "milestones": _milestones(con, phase),
         "footer": FOOTER,
@@ -128,12 +131,22 @@ def plan_tick(task_id: int, date: str, done: bool) -> dict:
     task = con.execute("SELECT * FROM plan_tasks WHERE id=?", (task_id,)).fetchone()
     if task is None or task["weekday"] != day.weekday():
         raise ValueError("That task isn't planned for that day.")
+    if not done and day == today and daily.counted(con, task_id, day):
+        return _screen(con, "That one ticks itself.")
     con.execute("DELETE FROM training_log WHERE date=? AND plan_task=?", (day.isoformat(), task_id))
     if done:
         con.execute("INSERT INTO training_log(date, area, minutes, task, plan_task) VALUES (?,?,?,?,?)",
                     (day.isoformat(), task["area"], task["minutes"], task["title"], task["id"]))
     con.commit()
     return _screen(con, f"Ticked off: {task['title']}" if done else f"Not done: {task['title']}")
+
+
+@phone.answer
+def plan_daily(on: bool) -> dict:
+    """A slow game and its analysis on every day of the week, or only on the days that had them."""
+    con = db.db()
+    daily.set_every_day(con, on)
+    return _screen(con, "Every day has a 15+10 game now." if on else "Back to the week as it was.")
 
 
 @phone.answer

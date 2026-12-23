@@ -152,6 +152,7 @@ class MainActivity : ComponentActivity() {
         var sessionDone by remember { mutableStateOf<SessionDone?>(null) }
         var own by remember { mutableStateOf<OwnView?>(null) }  // the open exercise on your own games
         var ownBack by remember { mutableStateOf(Screen.TRAIN) }  // where it goes back to
+        var playBack by remember { mutableStateOf(Screen.TRAIN) }  // where Play goes back to
         var moreLabel by remember { mutableStateOf("") }      // "5 more" on the Session done screen, "" if none
 
         // Games: the list keeps its filter, search and scroll when a game is opened and left again.
@@ -501,7 +502,7 @@ class MainActivity : ComponentActivity() {
                 return
             }
             own = null
-            trainNotice = view.message.ifEmpty { null }
+            trainNotice = view.message.takeIf { it.isNotEmpty() && ownBack != Screen.TODAY }  // Today's own cards say it
             answered()
             val opened = view.game
             when {
@@ -797,7 +798,7 @@ class MainActivity : ComponentActivity() {
         fun trainBack() {
             when (screen) {
                 Screen.TRAIN -> screen = Screen.TODAY
-                Screen.PLAY -> screen = Screen.TRAIN
+                Screen.PLAY -> screen = playBack
                 Screen.DRILL -> scope.launch { leaveDrill() }
                 Screen.PUZZLES -> if (puzzle == null) puzzlesBack() else scope.launch { endPuzzles() }
                 Screen.ENDGAMES -> if (endgame == null) screen = Screen.TRAIN else scope.launch { leaveEndgame() }
@@ -1137,6 +1138,17 @@ class MainActivity : ComponentActivity() {
                     onSettings = { screen = Screen.SYNC },
                     onStartTraining = { scope.launch { startTraining() } },
                     onBestMove = { best -> scope.launch { openGame(best.gameId, best.at, Screen.TODAY) } },
+                    onPick = { pick -> scope.launch { openOwn(pick.kind, Screen.TODAY, pick.gameId) } },
+                    onAction = { action ->
+                        when (action.kind) {
+                            "play" -> {
+                                playBack = Screen.TODAY
+                                screen = Screen.PLAY
+                            }
+                            "game" -> scope.launch { openGame(action.gameId, -1, Screen.TODAY) }
+                            else -> scope.launch { openOwn(action.kind, Screen.TODAY, action.gameId) }
+                        }
+                    },
                     onTrain = { screen = Screen.TRAIN },
                     onGames = { screen = Screen.GAMES },
                     onProgress = { screen = Screen.PROGRESS },
@@ -1164,7 +1176,10 @@ class MainActivity : ComponentActivity() {
                     onEndgames = { openEndgames() },
                     onBooks = { screen = Screen.BOOKS },
                     handoff = handoff,
-                    onPlay = { screen = Screen.PLAY },
+                    onPlay = {
+                        playBack = Screen.TRAIN
+                        screen = Screen.PLAY
+                    },
                     onTakeBack = { scope.launch { takeBoardBack() } },
                     onOwn = { kind -> scope.launch { openOwn(kind, Screen.TRAIN) } },
                     onToday = { screen = Screen.TODAY },
@@ -1310,6 +1325,12 @@ class MainActivity : ComponentActivity() {
                     plan = plan,
                     onFocus = { action -> scope.launch { planFocus(action) } },
                     onTick = { id, date, done -> scope.launch { tickPlan(id, date, done) } },
+                    onDaily = { on ->
+                        scope.launch {
+                            plan = Core.planDaily(on)
+                            answered()
+                        }
+                    },
                     onMilestone = { id, done ->
                         scope.launch {
                             plan = Core.planMilestone(id, done)
@@ -1458,7 +1479,8 @@ class MainActivity : ComponentActivity() {
                     view = playState,
                     error = playError,
                     boardLine = boardLine,
-                    onBack = { screen = Screen.TRAIN },
+                    onBack = { screen = playBack },
+                    backLabel = if (playBack == Screen.TODAY) "Back to Today" else "Back to Train",
                     onStart = { opponent, clock, rated, friend, level, colour ->
                         scope.launch { startPlay(opponent, clock, rated, friend, level, colour) }
                     },

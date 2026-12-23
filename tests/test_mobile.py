@@ -163,7 +163,7 @@ def test_today_ticks_a_task_off_and_takes_it_back(con) -> None:
     task_id = con.execute("SELECT id FROM plan_tasks WHERE weekday=?", (weekday,)).fetchone()[0]
     before = json.loads(mobile.today())["week_minutes"]
     ticked = json.loads(mobile.tick(task_id, True))
-    assert ticked["tasks"] == [{"id": task_id, "title": "Puzzles", "minutes": 20, "done": True}]
+    assert ticked["tasks"] == [{"id": task_id, "title": "Puzzles", "minutes": 20, "done": True, "line": "", "action": None}]
     assert ticked["week_minutes"] == before + 20 and ticked["rest_day"] == ""
     undone = json.loads(mobile.tick(task_id, False))
     assert undone["tasks"][0]["done"] is False and undone["week_minutes"] == before

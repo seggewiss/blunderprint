@@ -6,7 +6,7 @@ from __future__ import annotations
 import datetime as dt
 import sqlite3
 
-from . import db, phone, training
+from . import daily, db, phone, training
 
 TITLE = "Blunderprint"
 
@@ -42,6 +42,7 @@ def widget_view() -> dict:
     """The card's three lines: its title, the cards due and the tasks of the day."""
     con = db.db()
     day = _today()
+    daily.settle(con, day)
     done, planned = _task_counts(con, day)
     own, missed = training.due_counts(con, training.stored_level(con))  # as the phone's Drill counts them
     return {"title": TITLE, "cards": cards_words(own + missed), "tasks": tasks_words(done, planned)}
