@@ -84,17 +84,7 @@ def _line(board: chess.Board, move: chess.Move, reply_line: str | None) -> list[
     """The move and the stored line after it ('14. c4 dxc4 15. dxc4'), as far as it's legal."""
     b = board.copy(stack=False)
     b.push(move)
-    out = [move]
-    for token in (reply_line or "").replace("...", ". ").split():
-        if token.rstrip(".").isdigit():
-            continue
-        try:
-            reply = b.parse_san(token)
-        except ValueError:
-            break
-        out.append(reply)
-        b.push(reply)
-    return out
+    return [move, *explain.read_line(b, reply_line)]
 
 
 def _taken(board: chess.Board, move: chess.Move) -> int:

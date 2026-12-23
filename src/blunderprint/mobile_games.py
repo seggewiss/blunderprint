@@ -28,6 +28,7 @@ from . import (
     phone,
     plan,
     praise,
+    reasons,
     scope,
     sync,
     sync_words,
@@ -53,6 +54,7 @@ NO_GOOD = "No good move stands out in this one. Not every game has one."
 ANALYSE_FOR_GOOD = "Analyse the game to see your good moves."
 NO_SIDE = "Set your side first: hold the game in the list and choose I was White or I was Black."
 WHOLE_GAME = "THE WHOLE GAME"
+SPOT = "Where did it go wrong?"  # the menu's way into spot.py
 CATEGORY_TITLE = "Category (change it if wrong)"
 
 
@@ -517,6 +519,8 @@ def _view(con: sqlite3.Connection) -> dict:
         good_empty = NO_GOOD if user else NO_SIDE
     good_count = f"{len(good)} good move{_s(len(good))}" if good else ""
     menu = [{"id": "share", "label": "Share PGN…"}]
+    if analysed and user:
+        menu.insert(0, {"id": "spot", "label": SPOT})
     if g["url"]:
         menu.append({"id": "website", "label": "Open on website"})
     menu += [{"id": "analyse", "label": "Analyse again"}, {"id": "flip", "label": "Flip board"}]
@@ -535,7 +539,7 @@ def _view(con: sqlite3.Connection) -> dict:
         "last_ply": last,
         "graph": graph,
         "detail": (_good_detail(shown_good) if shown_good is not None
-                   else _detail(st, focus, boards, moves, rows, analysed)),
+                   else _detail(con, st, focus, boards, moves, rows, analysed)),
         "tab": st.tab,
         "tabs": [{"id": "moves", "label": "Moves"},
                  {"id": "good", "label": f"Good ({len(good)})" if good else "Good"},
@@ -594,7 +598,21 @@ def _good_detail(m: praise.Good) -> phone.Spans:
     return phone.spans(("good b", f"{m.label}{m.mark} Good move"), ("", ", "), ("b", m.kind), ("", f": {m.text}"))
 
 
-def _detail(st: _Game, focus: int | None, boards: list[chess.Board], moves: list[chess.Move],
+def _why(con: sqlite3.Connection, r: sqlite3.Row, help_text: str) -> phone.Spans:
+    """A mistake in words: what it did wrong and what answers it, then the better move (the green arrow) and its point.
+    Without the analysis that needs, the category's help and the stored moves."""
+    reason = reasons.mistake(con, r)
+    if reason is None:
+        return phone.spans(f": {help_text}", f" Better was {r['best_san']}." if r["best_san"] else "")
+    out = phone.spans(". ", reason.why)
+    if reason.better:
+        out += phone.spans("\n", ("good b", f"Better (green arrow): {reason.better}. "), f"{reason.point} {reason.line}.")
+    if reason.human:
+        out += phone.spans("\n", ("b", f"Easier to find: {reason.human}. "), "It's the move your drill card asks for.")
+    return out
+
+
+def _detail(con: sqlite3.Connection, st: _Game, focus: int | None, boards: list[chess.Board], moves: list[chess.Move],
             rows: dict[int, sqlite3.Row], analysed: bool) -> phone.Spans:
     """What the board's move says, in words (the desktop's _describe)."""
     if not analysed:
@@ -613,9 +631,7 @@ def _detail(st: _Game, focus: int | None, boards: list[chess.Board], moves: list
         return phone.spans(
             ("b", _label(index, san, _mark(r["judgement"]))), ("", " "),
             (_colour(r["judgement"]), r["judgement"].capitalize()), ("", ", "), ("b", cat),
-            ("", f": {plan.CATEGORY_HELP.get(cat, '')} "),
-            ("", f"Green arrow = better: {r['best_san'] or ''}. Engine line: {r['best_line']}. "),
-            ("", f"Red arrow = what was played. Opponent's best answer: {r['reply_line'] or '–'}."))
+            *_why(con, r, plan.CATEGORY_HELP.get(cat, "")))
     ev = r["eval_after"]
     ev_text = "mate" if abs(ev) >= analysis.MATE - 1000 else f"{ev / 100:+.1f}"
     parts: list[tuple[str, str]] = [
@@ -626,6 +642,9 @@ def _detail(st: _Game, focus: int | None, boards: list[chess.Board], moves: list
         cat = r["user_category"] or r["category"] or ""
         parts += [(_colour(r["judgement"]), r["judgement"].capitalize()), ("", ", "), ("b", cat),
                   ("", ". Better was "), ("b", r["best_san"] or ""), ("", f" ({r['best_line']}).")]
+        reason = reasons.mistake(con, r)
+        if reason is not None:
+            parts.append(("", f"\n{reason.why}"))
     else:
         parts.append(("", f"Fine. Engine preferred {r['best_san'] or ''} (cost {r['win_drop']:.0f}% winning chances)."))
     return phone.spans(*parts)

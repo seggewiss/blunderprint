@@ -42,6 +42,7 @@ import com.blunderprint.app.ProgressChart
 import com.blunderprint.app.ProgressTile
 import com.blunderprint.app.ProgressView
 import com.blunderprint.app.RecentList
+import com.blunderprint.app.SwingsCard
 
 /**
  * The Progress place: the scope line and the change line, the filters ([onTimeControl] with a time control's id,
@@ -60,6 +61,7 @@ fun ProgressScreen(
     onTrain: () -> Unit,
     onGames: () -> Unit,
     onPlan: () -> Unit,
+    onPlayOut: () -> Unit = {},
 ) {
     Scaffold(
         containerColor = BackgroundColor,
@@ -113,6 +115,7 @@ fun ProgressScreen(
                 }
                 view.better?.let { card -> BetterBox(card = card) }
                 view.best?.let { list -> BestBox(list = list, onMove = onMove) }
+                view.swings?.let { card -> SwingsBox(card = card, onMove = onMove, onPlayOut = onPlayOut) }
                 view.rating?.let { chart -> ChartBox(chart = chart) }
                 view.errors?.let { chart -> ChartBox(chart = chart) }
                 view.accuracy?.let { chart -> ChartBox(chart = chart) }
@@ -225,6 +228,55 @@ private fun BestBox(list: BestList, onMove: (Int, Int) -> Unit) {
                     Text(row.line, fontSize = 13.sp, color = Text2Color)
                 }
             }
+        }
+    }
+}
+
+/**
+ * The winning and lost positions: how many won games you won and how many lost ones you saved, with the games behind
+ * them. A tap on a game calls [onMove]; the button goes to Play it out ([onPlayOut]).
+ */
+@Composable
+private fun SwingsBox(card: SwingsCard, onMove: (Int, Int) -> Unit, onPlayOut: () -> Unit) {
+    Card {
+        Text(card.title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TextColor)
+        Text(card.text, fontSize = 13.sp, color = Text2Color)
+        card.groups.forEach { group ->
+            Spacer(Modifier.height(10.dp))
+            Text(
+                group.line,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (group.good) GoodTextColor else TextColor,
+            )
+            if (group.rows.isNotEmpty()) {
+                Text(group.label, fontSize = 13.sp, color = Text2Color, modifier = Modifier.padding(vertical = 6.dp))
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                group.rows.forEach { row ->
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Surface2Color)
+                            .clickable(role = Role.Button, onClick = { onMove(row.gameId, row.ply) })
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            row.title,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (row.good) GoodTextColor else TextColor,
+                        )
+                        Text(row.line, fontSize = 13.sp, color = Text2Color)
+                    }
+                }
+            }
+        }
+        if (card.button.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            SecondaryButton(text = card.button, onClick = onPlayOut)
         }
     }
 }

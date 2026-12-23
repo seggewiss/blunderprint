@@ -77,6 +77,7 @@ TABLES = (
     Table("books", ("uid",), uid="random"),
     Table("book_pages", ("uid",), uid="random"),        # book_uid: the book's uid, as text
     Table("book_exercises", ("uid",), uid="random"),    # page_uid: the page's uid, as text
+    Table("own_attempts", ("uid",), uid="random"),      # game_hash: the game's hash, as text
 )
 BY_NAME = {t.name: t for t in TABLES}
 

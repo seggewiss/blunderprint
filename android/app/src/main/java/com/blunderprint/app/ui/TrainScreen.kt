@@ -27,8 +27,8 @@ import com.blunderprint.app.EboardHandoff
 import com.blunderprint.app.TrainMenu
 
 /**
- * The Train screen: the Drill, the Puzzles and the Endgames, each with the line the PC's words give it, and the
- * places bar. [menu] is null while loading. [notice] is what leaving the drill logged, shown until the next start.
+ * The Train screen: the Drill, the Puzzles, the Endgames and the exercises on your own games ([onOwn] with their
+ * kind), each with the line the core gives it, and the places bar. [menu] is null while loading. [notice] is what leaving the drill logged, shown until the next start.
  */
 @Composable
 fun TrainScreen(
@@ -45,6 +45,7 @@ fun TrainScreen(
     handoff: EboardHandoff? = null,
     onPlay: () -> Unit = {},
     onTakeBack: () -> Unit = {},
+    onOwn: (String) -> Unit = {},
 ) {
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         Column(
@@ -71,6 +72,7 @@ fun TrainScreen(
                 PlaceRow(title = "Drill", line = menu.drillLine, onClick = onDrill)
                 PlaceRow(title = "Puzzles", line = menu.puzzlesLine, onClick = onPuzzles)
                 PlaceRow(title = "Endgames", line = menu.endgamesLine, onClick = onEndgames)
+                menu.own.forEach { place -> PlaceRow(title = place.title, line = place.line, onClick = { onOwn(place.kind) }) }
                 PlaceRow(
                     title = "Play",
                     line = "Real games on Lichess, on the screen or the Pegasus.",

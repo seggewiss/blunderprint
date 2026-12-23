@@ -157,7 +157,52 @@ data class EndgameView(
 )
 
 /** The Train screen's lines. [waitingLine] is "" when no card waits for the PC. */
-data class TrainMenu(val drillLine: String, val puzzlesLine: String, val endgamesLine: String, val waitingLine: String)
+data class TrainMenu(
+    val drillLine: String,
+    val puzzlesLine: String,
+    val endgamesLine: String,
+    val waitingLine: String,
+    val own: List<OwnPlace> = emptyList(),
+)
+
+/** One of Train's exercises on your own games: its [kind] ("playout", "hanging" or "spot"), its title and its line. */
+data class OwnPlace(val kind: String, val title: String, val line: String)
+
+/** A button of an exercise on your own games. */
+data class OwnButton(val id: String, val label: String, val primary: Boolean, val enabled: Boolean)
+
+/** A row of an exercise: a game or a move to tap (its [key], "" for none), and the line's colour word. */
+data class OwnRow(val key: String, val title: String, val line: String, val style: String)
+
+/** The steps through a game: the move on the board, and whether there is one before and after it. */
+data class OwnNav(val label: String, val back: Boolean, val forward: Boolean)
+
+/** The game an exercise opens: its id, and the move to open it on (-1 for the game's own choice). */
+data class OwnGame(val id: Int, val ply: Int)
+
+/**
+ * An exercise on your own games as the core describes it. [tap] is a board to tap squares of, [follow] one the Pegasus
+ * follows. [closed] says the screen is to be left, for [game] when it's set; [message] is then what was logged.
+ */
+data class OwnView(
+    val title: String = "",
+    val back: String = "",
+    val top: String = "",
+    val heading: String = "",
+    val text: Spans = emptyList(),
+    val board: Board? = null,
+    val tap: Boolean = false,
+    val follow: Boolean = false,
+    val nav: OwnNav? = null,
+    val rows: List<OwnRow> = emptyList(),
+    val buttons: List<OwnButton> = emptyList(),
+    val message: String = "",
+    val thenContinue: Boolean = false,
+    val delayMs: Long = 0,
+    val closed: Boolean = false,
+    val game: OwnGame? = null,
+    val problem: String? = null,
+)
 
 /** The Puzzles setup: the account line, the themes and difficulties as (key, label) pairs, and the saved difficulty. */
 data class PuzzlesSetup(
@@ -368,7 +413,17 @@ data class PlanView(
     val toast: String = "",
     val problem: Problem? = null,
     val booksLine: String = "",
+    val milestones: Milestones? = null,
 )
+
+/**
+ * One milestone: its title, its line ("Done 14 Dec", "9 of 30 analysed" or ""), and whether you tick it here. One the
+ * app counts has a [share] from 0 to 1 for its bar until it's done.
+ */
+data class Milestone(val id: Int, val title: String, val line: String, val done: Boolean, val tickable: Boolean, val share: Double?)
+
+/** The milestones of your phase: their title, how many are done, and the rows. */
+data class Milestones(val title: String, val text: String, val rows: List<Milestone>)
 
 /** The Analysis switch on the Sync and devices screen: whether it is on, its title, its help and its status line. */
 data class AnalysisSettings(val enabled: Boolean, val title: String, val help: String, val status: String)
@@ -628,6 +683,44 @@ internal fun parseTrainMenu(json: String): TrainMenu {
         puzzlesLine = o.optString("puzzles_line"),
         endgamesLine = o.optString("endgames_line"),
         waitingLine = o.optString("waiting_line"),
+        own = o.optJSONArray("own").objects().map { p ->
+            OwnPlace(kind = p.optString("kind"), title = p.optString("title"), line = p.optString("line"))
+        },
+    )
+}
+
+/** An answer of an exercise on your own games. An error answer gives its problem. */
+internal fun parseOwn(json: String): OwnView {
+    val o = JSONObject(json)
+    return OwnView(
+        title = o.optString("title"),
+        back = o.optString("back"),
+        top = o.optString("top"),
+        heading = o.optString("heading"),
+        text = o.optJSONArray("text").pairs(),
+        board = o.board(),
+        tap = o.optBoolean("tap"),
+        follow = o.optBoolean("follow"),
+        nav = o.optJSONObject("nav")?.let { n ->
+            OwnNav(label = n.optString("label"), back = n.optBoolean("back"), forward = n.optBoolean("forward"))
+        },
+        rows = o.optJSONArray("rows").objects().map { r ->
+            OwnRow(key = r.optString("key"), title = r.optString("title"), line = r.optString("line"), style = r.optString("style"))
+        },
+        buttons = o.optJSONArray("buttons").objects().map { b ->
+            OwnButton(
+                id = b.optString("id"),
+                label = b.optString("label"),
+                primary = b.optBoolean("primary"),
+                enabled = b.optBoolean("enabled", true),
+            )
+        },
+        message = o.optString("message"),
+        thenContinue = o.optString("then") == "continue",
+        delayMs = o.optLong("delay_ms"),
+        closed = o.optBoolean("closed"),
+        game = o.optJSONObject("game")?.let { g -> OwnGame(id = g.optInt("id"), ply = g.optInt("ply", -1)) },
+        problem = problemOf(o)?.text,
     )
 }
 
@@ -912,6 +1005,22 @@ internal fun parsePlan(json: String): PlanView {
         footer = o.optString("footer"),
         toast = o.optString("toast"),
         booksLine = o.optString("books_line"),
+        milestones = o.optJSONObject("milestones")?.let { m ->
+            Milestones(
+                title = m.optString("title"),
+                text = m.optString("text"),
+                rows = m.optJSONArray("rows").objects().map { r ->
+                    Milestone(
+                        id = r.optInt("id"),
+                        title = r.optString("title"),
+                        line = r.optString("line"),
+                        done = r.optBoolean("done"),
+                        tickable = r.optBoolean("tickable"),
+                        share = if (r.isNull("share")) null else r.optDouble("share"),
+                    )
+                },
+            )
+        },
     )
 }
 
@@ -1801,7 +1910,17 @@ data class ProgressView(
     val problem: Problem? = null,
     val better: BetterCard? = null,
     val best: BestList? = null,
+    val swings: SwingsCard? = null,
 )
+
+/** One game of the winning and lost positions: its title, its line, whether it went well, and the move to open. */
+data class SwingRow(val title: String, val line: String, val good: Boolean, val gameId: Int, val ply: Int)
+
+/** One count of the winning and lost positions ("You won 2 of the 5 games…"), and its games under their [label]. */
+data class SwingGroup(val line: String, val good: Boolean, val label: String, val rows: List<SwingRow>)
+
+/** The winning and lost positions: their title, what counts, the two counts, and the button to Play it out ("" for none). */
+data class SwingsCard(val title: String, val text: String, val groups: List<SwingGroup>, val button: String)
 
 /** One weakness of a coach review: its number (from 1), its title, its evidence and its fix. */
 data class Weakness(val n: Int, val title: String, val evidence: String, val fix: String)
@@ -1911,6 +2030,29 @@ internal fun parseProgress(json: String): ProgressView {
                 rows = b.optJSONArray("rows").objects().map { r ->
                     BestRow(move = r.optString("move"), line = r.optString("line"), gameId = r.optInt("game_id"), ply = r.optInt("ply"))
                 },
+            )
+        },
+        swings = o.optJSONObject("swings")?.let { s ->
+            SwingsCard(
+                title = s.optString("title"),
+                text = s.optString("text"),
+                groups = s.optJSONArray("groups").objects().map { g ->
+                    SwingGroup(
+                        line = g.optString("line"),
+                        good = g.optBoolean("good"),
+                        label = g.optString("label"),
+                        rows = g.optJSONArray("rows").objects().map { r ->
+                            SwingRow(
+                                title = r.optString("title"),
+                                line = r.optString("line"),
+                                good = r.optBoolean("good"),
+                                gameId = r.optInt("game_id"),
+                                ply = r.optInt("ply"),
+                            )
+                        },
+                    )
+                },
+                button = s.optString("button"),
             )
         },
         rating = o.chart("rating"),

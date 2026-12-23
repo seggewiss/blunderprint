@@ -159,6 +159,9 @@ MILESTONE_RENAMES = [
     ("Mate with K+R vs K against Fritz, 3 times in a row", KRK_MILESTONE),
 ]
 
+SLOW_GAMES_MILESTONE = "30 slow games analysed in this app"             # counted by milestones.py
+BLUNDERS_MILESTONE = "Fewer than 1 blunder per game (last 20 games)"
+
 MILESTONES: dict[int, list[str]] = {
     1: [
         "Finish workbook level 1 (+ its extra workbook)",
@@ -171,8 +174,8 @@ MILESTONES: dict[int, list[str]] = {
         "Play through 10 games of Logical Chess: Move by Move",
         "Your main opening as White: main line and plan from memory",
         "Join a club and play your first rated over-the-board game",
-        "30 slow games analysed in this app",
-        "Fewer than 1 blunder per game (last 20 games)",
+        SLOW_GAMES_MILESTONE,
+        BLUNDERS_MILESTONE,
     ],
     2: [
         "Finish workbook level 4",

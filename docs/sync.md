@@ -24,6 +24,7 @@ How a device keeps its library the same as the others through the player's own b
 | settings | the key, for the settings that describe the player (`sync.SYNCED_SETTINGS`); never tokens, keys, paths or the board |
 | training_log, plan_tasks, resources, coach_reviews, coach_chats, puzzle_attempts, endgame_attempts | new `uid` column, random |
 | books, book_pages, book_exercises | `uid` column, random; pages and exercises point at their book or page by uid text |
+| own_attempts | `uid` column, random; points at its game by the game's hash |
 | milestones | new `uid` column, `<phase>:<title>`, so every device names the built-in milestones alike |
 
 Local row ids never leave the device. A column that points at another row by its local id (`moves.game_id`,

@@ -6,7 +6,7 @@ from __future__ import annotations
 import datetime as dt
 import sqlite3
 
-from . import books, coach, db, phone, plan, puzzles, scope, stats
+from . import books, coach, db, milestones, phone, plan, praise, puzzles, scope, stats
 
 FOOTER = "Change your week on your PC: Plan › Week."
 THEME_BUTTON = "10 puzzles on this theme"
@@ -55,8 +55,26 @@ def _focus(con: sqlite3.Connection) -> dict:
     return {"title": title, "text": text, "action": action}
 
 
+def _milestones(con: sqlite3.Connection, phase: int) -> dict:
+    """Your phase's milestones: the ones the app counts with how far they are, the others to tick by hand."""
+    rows = []
+    for r in con.execute("SELECT * FROM milestones WHERE phase=? ORDER BY sort", (phase,)):
+        c = milestones.count(con, r["title"])
+        done = bool(r["done"])
+        line = f"Done {praise.day_text(r['done_date'])}" if done and r["done_date"] else "Done" if done else c.line if c else ""
+        rows.append({"id": r["id"], "title": r["title"], "line": line, "done": done, "tickable": c is None,
+                     "share": c.share if c is not None and not done else None})
+    n = sum(r["done"] for r in rows)
+    return {"title": f"Milestones · {plan.PHASES[phase][0]}", "text": f"{n} of {len(rows)} done. Those with a bar count themselves.",
+            "rows": rows}
+
+
 def _screen(con: sqlite3.Connection, toast: str = "") -> dict:
     today = _today()
+    phase = int(db.get("phase", con) or 1)
+    reached = milestones.tick_reached(con, phase)
+    if reached and not toast:
+        toast = f"Milestone reached: {reached[0]}"
     by_weekday: dict[int, list[sqlite3.Row]] = {i: [] for i in range(7)}
     for t in con.execute("SELECT * FROM plan_tasks ORDER BY weekday, sort, id"):
         by_weekday[t["weekday"]].append(t)
@@ -86,6 +104,7 @@ def _screen(con: sqlite3.Connection, toast: str = "") -> dict:
         "focus": _focus(con),
         "days": days,
         "books_line": books.next_line(con),
+        "milestones": _milestones(con, phase),
         "footer": FOOTER,
         "toast": toast,
     }
@@ -115,3 +134,14 @@ def plan_tick(task_id: int, date: str, done: bool) -> dict:
                     (day.isoformat(), task["area"], task["minutes"], task["title"], task["id"]))
     con.commit()
     return _screen(con, f"Ticked off: {task['title']}" if done else f"Not done: {task['title']}")
+
+
+@phone.answer
+def plan_milestone(milestone_id: int, done: bool) -> dict:
+    """Ticks a milestone off by hand, or takes the tick back. Not the ones the app counts."""
+    con = db.db()
+    row = con.execute("SELECT title FROM milestones WHERE id=?", (milestone_id,)).fetchone()
+    if row is None or row["title"] in milestones.COUNTED:
+        raise ValueError("That milestone can't be ticked here.")
+    milestones.set_done(con, milestone_id, done)
+    return _screen(con, f"Milestone reached: {row['title']}" if done else f"Not done: {row['title']}")

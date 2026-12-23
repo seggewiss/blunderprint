@@ -56,6 +56,20 @@ def loose(board: chess.Board, color: chess.Color) -> dict[chess.Square, str]:
     return out
 
 
+def read_line(board: chess.Board, text: str | None) -> list[chess.Move]:
+    """The moves of a stored line ('14. c4 dxc4 15. dxc4') from `board`, as far as they're legal."""
+    b = board.copy(stack=False)
+    out: list[chess.Move] = []
+    for token in (text or "").replace("...", ". ").split():
+        if token.rstrip(".").isdigit():
+            continue
+        try:
+            out.append(b.push_san(token))
+        except ValueError:
+            break
+    return out
+
+
 def mate_in_one(board: chess.Board) -> chess.Move | None:
     """A move that mates right away for the side to move."""
     for move in board.legal_moves:

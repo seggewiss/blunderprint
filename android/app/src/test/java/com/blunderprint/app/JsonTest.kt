@@ -920,4 +920,55 @@ class JsonTest {
         assertEquals(Problem("error", "Gone."), failed.problem)
         assertEquals("", failed.cards)
     }
+
+    @Test
+    fun ownExercise() {
+        val view = parseOwn(
+            """{"title": "What's hanging?", "back": "Back", "top": "1 of 2 right", "heading": "Right", "tap": true,
+                "text": [["good b", "All 2 found"], ["", " in 9 s."]],
+                "board": {"svg": "<svg/>", "fen": "8/8/8/8/8/8/8/8 w - - 0 1", "flip": false, "legal": [], "promotion": "ask"},
+                "nav": {"label": "1.e4", "back": true, "forward": false},
+                "rows": [{"key": "", "title": "Your rook on h1", "line": "undefended", "style": "good"}],
+                "buttons": [{"id": "next", "label": "Next position", "primary": true, "enabled": true}],
+                "then": "continue", "delay_ms": 300, "message": ""}"""
+        )
+        assertEquals("Right", view.heading)
+        assertEquals(true, view.tap)
+        assertEquals(false, view.follow)
+        assertEquals(OwnNav("1.e4", back = true, forward = false), view.nav)
+        assertEquals(OwnRow("", "Your rook on h1", "undefended", "good"), view.rows.single())
+        assertEquals(OwnButton("next", "Next position", primary = true, enabled = true), view.buttons.single())
+        assertEquals(300L, view.delayMs)
+        assertEquals(true, view.thenContinue)
+        assertNull(view.problem)
+
+        val closed = parseOwn("""{"closed": true, "message": "1 min logged", "game": {"id": 27, "ply": 25}}""")
+        assertEquals(true, closed.closed)
+        assertEquals(OwnGame(27, 25), closed.game)
+        assertNull(parseOwn("""{"closed": true, "message": "", "game": null}""").game)
+        assertEquals("Gone.", parseOwn("""{"error": "error", "text": "Gone."}""").problem)
+        val menu = parseTrainMenu("""{"own": [{"kind": "spot", "title": "Where did it go wrong?", "line": "0 of 9"}]}""")
+        assertEquals(OwnPlace("spot", "Where did it go wrong?", "0 of 9"), menu.own.single())
+    }
+
+    @Test
+    fun milestonesAndSwings() {
+        val plan = parsePlan(
+            """{"milestones": {"title": "Milestones", "text": "1 of 2 done", "rows": [
+                {"id": 11, "title": "30 slow games", "line": "9 of 30 analysed", "done": false, "tickable": false, "share": 0.3},
+                {"id": 7, "title": "Read a book", "line": "Done 14 Dec", "done": true, "tickable": true, "share": null}]}}"""
+        )
+        assertEquals(Milestone(11, "30 slow games", "9 of 30 analysed", done = false, tickable = false, share = 0.3), plan.milestones?.rows?.first())
+        assertNull(plan.milestones?.rows?.last()?.share)
+        assertNull(parsePlan("{}").milestones)
+
+        val swings = parseProgress(
+            """{"swings": {"title": "Winning and lost positions", "text": "+3", "button": "Play it out · 1 position", "groups": [
+                {"line": "You won 2 of the 5 games", "good": false, "label": "Wins that got away", "rows": [
+                    {"title": "17 Dec", "line": "At best +9.8", "good": false, "game_id": 27, "ply": 59}]}]}}"""
+        ).swings
+        assertEquals("Play it out · 1 position", swings?.button)
+        assertEquals(SwingRow("17 Dec", "At best +9.8", false, 27, 59), swings?.groups?.single()?.rows?.single())
+        assertNull(parseProgress("""{"swings": null}""").swings)
+    }
 }

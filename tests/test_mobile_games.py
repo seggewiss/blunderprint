@@ -166,7 +166,7 @@ def test_a_mistake_is_shown_with_its_arrows(con: sqlite3.Connection, game: int) 
     view = _view(mobile_games.game_goto(4, focus=True))
     assert view["ply"] == 3 and view["label"] == "2...Nf6"
     assert "<svg" in view["board"]["svg"]
-    assert "Red arrow = what was played." in phone.plain(view["detail"])
+    assert "Better (green arrow): 2...Bf5." in phone.plain(view["detail"])
 
 
 def test_the_category_of_a_mistake_is_changed_and_restored(con: sqlite3.Connection, game: int) -> None:

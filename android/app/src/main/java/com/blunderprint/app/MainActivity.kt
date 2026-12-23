@@ -47,6 +47,7 @@ import com.blunderprint.app.ui.GamesScreen
 import com.blunderprint.app.ui.JoinScreen
 import com.blunderprint.app.ui.JoinVariant
 import com.blunderprint.app.ui.PhotoSheet
+import com.blunderprint.app.ui.OwnScreen
 import com.blunderprint.app.ui.PlanScreen
 import com.blunderprint.app.ui.PlayScreen
 import com.blunderprint.app.ui.ProgressColor
@@ -76,7 +77,7 @@ import java.io.File
 /** The screens of the phone app. */
 private enum class Screen {
     JOIN, TYPE, DOWNLOADING, TODAY, SYNC, TRAIN, DRILL, PUZZLES, ENDGAMES, DONE, GAMES, GAME, PROGRESS, REVIEW, PLAN, PLAY,
-    BOOKS, BOOK, SCAN, FIX, EXERCISE, SETUP, RECORD,
+    BOOKS, BOOK, SCAN, FIX, EXERCISE, SETUP, RECORD, OWN,
 }
 
 /** What the Pegasus follows on the open board screen: its position, the move that led there, and whether the user may move. */
@@ -149,6 +150,8 @@ class MainActivity : ComponentActivity() {
         var endgameMessage by remember { mutableStateOf<String?>(null) }
         var endgame by remember { mutableStateOf<EndgameView?>(null) }
         var sessionDone by remember { mutableStateOf<SessionDone?>(null) }
+        var own by remember { mutableStateOf<OwnView?>(null) }  // the open exercise on your own games
+        var ownBack by remember { mutableStateOf(Screen.TRAIN) }  // where it goes back to
         var moreLabel by remember { mutableStateOf("") }      // "5 more" on the Session done screen, "" if none
 
         // Games: the list keeps its filter, search and scroll when a game is opened and left again.
@@ -481,6 +484,32 @@ class MainActivity : ComponentActivity() {
             screen = Screen.GAME
         }
 
+        // Opens an exercise on your own games ("playout", "hanging", "spot"; [gameId] for one game's "spot").
+        suspend fun openOwn(kind: String, back: Screen, gameId: Int = 0) {
+            trainNotice = null
+            own = null
+            ownBack = back
+            screen = Screen.OWN
+            own = Core.ownOpen(kind, gameId)
+        }
+
+        // Shows an answer of the exercise. A closed one leaves: for its game, or back to where it was opened.
+        suspend fun showOwn(view: OwnView) {
+            if (screen != Screen.OWN) return
+            if (!view.closed) {
+                own = view
+                return
+            }
+            own = null
+            trainNotice = view.message.ifEmpty { null }
+            answered()
+            val opened = view.game
+            when {
+                opened != null -> openGame(opened.id, opened.ply, if (ownBack == Screen.GAME) gameBack else ownBack)
+                else -> screen = ownBack
+            }
+        }
+
         // Sync games: the button says "Syncing…" meanwhile, then the core's toast, and the list is reloaded.
         suspend fun syncGames() {
             gamesSyncing = true
@@ -535,6 +564,7 @@ class MainActivity : ComponentActivity() {
                 }
                 "analyse" -> analyseGame()
                 "flip" -> game = Core.gameFlip()
+                "spot" -> openOwn("spot", Screen.GAME, current.id)
             }
         }
 
@@ -602,6 +632,7 @@ class MainActivity : ComponentActivity() {
                     answered()
                 }
                 Screen.PLAY -> scope.launch { playState = Core.playMove(uci) }
+                Screen.OWN -> if (own?.follow == true) scope.launch { showOwn(Core.ownMove(uci)) }
                 Screen.EXERCISE -> scope.launch {
                     exercise = Core.exerciseMove(uci)
                     answered()
@@ -982,6 +1013,7 @@ class MainActivity : ComponentActivity() {
             Screen.ENDGAMES -> endgame?.board?.let { BoardShown(it.fen, "", it.legal.isNotEmpty()) }
             Screen.PLAY -> playState?.board?.let { BoardShown(it.fen, "", it.legal.isNotEmpty()) }
             Screen.EXERCISE -> exercise?.board?.let { BoardShown(it.fen, "", it.legal.isNotEmpty()) }
+            Screen.OWN -> own?.takeIf { it.follow }?.board?.let { BoardShown(it.fen, "", it.legal.isNotEmpty()) }
             else -> null
         }
         LaunchedEffect(shown) {
@@ -1049,8 +1081,16 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // The screen stays on while a card, puzzle or endgame is shown.
-        val keepOn = screen == Screen.DRILL || screen == Screen.PUZZLES || screen == Screen.ENDGAMES ||
+        LaunchedEffect(own) {
+            val view = own ?: return@LaunchedEffect
+            if (view.thenContinue) {
+                delay(view.delayMs)
+                showOwn(Core.ownContinue())
+            }
+        }
+
+        // The screen stays on while a card, puzzle, endgame or exercise is shown.
+        val keepOn = screen == Screen.OWN || screen == Screen.DRILL || screen == Screen.PUZZLES || screen == Screen.ENDGAMES ||
             gameProgress != null || (screen == Screen.PLAY && playState?.state == "playing")
         DisposableEffect(keepOn) {
             if (keepOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -1126,6 +1166,7 @@ class MainActivity : ComponentActivity() {
                     handoff = handoff,
                     onPlay = { screen = Screen.PLAY },
                     onTakeBack = { scope.launch { takeBoardBack() } },
+                    onOwn = { kind -> scope.launch { openOwn(kind, Screen.TRAIN) } },
                     onToday = { screen = Screen.TODAY },
                     onGames = { screen = Screen.GAMES },
                     onProgress = { screen = Screen.PROGRESS },
@@ -1261,6 +1302,7 @@ class MainActivity : ComponentActivity() {
                     backLabel = when (gameBack) {
                         Screen.PROGRESS -> "Back to Progress"
                         Screen.TODAY -> "Back to Today"
+                        Screen.TRAIN -> "Back to Train"
                         else -> "Back to Games"
                     },
                 )
@@ -1268,6 +1310,12 @@ class MainActivity : ComponentActivity() {
                     plan = plan,
                     onFocus = { action -> scope.launch { planFocus(action) } },
                     onTick = { id, date, done -> scope.launch { tickPlan(id, date, done) } },
+                    onMilestone = { id, done ->
+                        scope.launch {
+                            plan = Core.planMilestone(id, done)
+                            answered()
+                        }
+                    },
                     onToday = { screen = Screen.TODAY },
                     onTrain = { screen = Screen.TRAIN },
                     onGames = { screen = Screen.GAMES },
@@ -1285,6 +1333,7 @@ class MainActivity : ComponentActivity() {
                     },
                     onCoach = { scope.launch { openReview("") } },
                     onMove = { id, ply -> scope.launch { openGame(id, ply, Screen.PROGRESS) } },
+                    onPlayOut = { scope.launch { openOwn("playout", Screen.PROGRESS) } },
                     onToday = { screen = Screen.TODAY },
                     onTrain = { screen = Screen.TRAIN },
                     onGames = { screen = Screen.GAMES },
@@ -1462,6 +1511,16 @@ class MainActivity : ComponentActivity() {
                     onConnect = { Pegasus.connect(this@MainActivity) },
                     onBoardLine = { boardLineTap() },
                 )
+                Screen.OWN -> OwnScreen(
+                    view = own,
+                    onBack = { scope.launch { showOwn(Core.ownBack()) } },
+                    onMove = { uci -> scope.launch { showOwn(Core.ownMove(uci)) } },
+                    onSquare = { square -> scope.launch { showOwn(Core.ownSquare(square)) } },
+                    onButton = { id -> scope.launch { showOwn(Core.ownButton(id)) } },
+                    onRow = { key -> scope.launch { showOwn(Core.ownRow(key)) } },
+                    boardLine = boardLine,
+                    onBoardLine = { boardLineTap() },
+                )
                 Screen.DONE -> sessionDone?.let { finished ->
                     SessionDoneScreen(
                         done = finished,
@@ -1505,6 +1564,8 @@ class MainActivity : ComponentActivity() {
             ) {
                 scope.launch { booksBack() }
             }
+
+            BackHandler(enabled = screen == Screen.OWN) { scope.launch { showOwn(Core.ownBack()) } }
 
             // Android back on the setup goes to the exercise; on a recording, to Train's Play.
             BackHandler(enabled = screen == Screen.SETUP || screen == Screen.RECORD) {

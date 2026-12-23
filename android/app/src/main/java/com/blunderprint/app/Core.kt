@@ -40,6 +40,7 @@ object Core {
     private const val RECORD = "blunderprint.mobile_record"
     private const val PROGRESS = "blunderprint.mobile_progress"
     private const val WIDGET = "blunderprint.mobile_widget"
+    private const val OWN = "blunderprint.mobile_own"
 
     /** The diagram model the scan reads: built into the app's assets by tools/build_android.py. */
     private const val MODEL_ASSET = "diagrams.npz"
@@ -367,6 +368,26 @@ object Core {
     /** Ticks a task of [date] (the day's "2026-12-21"); the answer is the plan with its toast. */
     suspend fun planTick(taskId: Int, date: String, done: Boolean): PlanView =
         parsePlan(call(PLAN, "plan_tick", taskId, date, done))
+
+    /** Ticks a milestone off by hand, or takes the tick back. */
+    suspend fun planMilestone(id: Int, done: Boolean): PlanView = parsePlan(call(PLAN, "plan_milestone", id, done))
+
+    // ---- Exercises on your own games (blunderprint.mobile_own)
+
+    /** Opens "playout", "hanging" or "spot"; [gameId] opens that game's "spot" at once. */
+    suspend fun ownOpen(kind: String, gameId: Int = 0): OwnView = parseOwn(call(OWN, "own_open", kind, gameId))
+
+    suspend fun ownButton(id: String): OwnView = parseOwn(call(OWN, "own_button", id))
+
+    suspend fun ownRow(key: String): OwnView = parseOwn(call(OWN, "own_row", key))
+
+    suspend fun ownMove(uci: String): OwnView = parseOwn(call(OWN, "own_move", uci))
+
+    suspend fun ownSquare(name: String): OwnView = parseOwn(call(OWN, "own_square", name))
+
+    suspend fun ownContinue(): OwnView = parseOwn(call(OWN, "own_continue"))
+
+    suspend fun ownBack(): OwnView = parseOwn(call(OWN, "own_back"))
 
     // ---- Analysis (blunderprint.mobile_analysis)
 

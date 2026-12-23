@@ -309,6 +309,22 @@ CREATE TABLE IF NOT EXISTS book_exercises (
     tried    TEXT
 );
 CREATE INDEX IF NOT EXISTS book_exercises_page ON book_exercises(page_uid, number);
+-- Answers on positions of your own games outside the Drill (own.py). A game is named by its hash, as in drill_reviews.
+CREATE TABLE IF NOT EXISTS own_attempts (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    uid       TEXT UNIQUE,
+    kind      TEXT NOT NULL,                 -- 'playout' | 'hanging' | 'spot'
+    game_hash TEXT NOT NULL,
+    ply       INTEGER NOT NULL,
+    date      TEXT NOT NULL,
+    time      TEXT,
+    success   INTEGER,                       -- NULL: not finished yet
+    score     INTEGER,
+    total     INTEGER,
+    seconds   REAL,
+    data      TEXT                           -- json: what was tapped, flagged or played
+);
+CREATE INDEX IF NOT EXISTS own_attempts_kind ON own_attempts(kind, date);
 """
 
 # Columns added after a table was first released: (table, column, type). _migrate adds the ones a database lacks.
