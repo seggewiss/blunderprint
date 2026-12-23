@@ -24,6 +24,7 @@ from . import (
     export,
     human,
     lichess,
+    mobile_own,
     phone,
     plan,
     praise,
@@ -397,7 +398,8 @@ def _end_view(d: _Drill, toast: str = "") -> dict:
 
 @phone.answer
 def train_screen() -> dict:
-    """Train's lines: the drill's counter, this week's puzzle focus, the endgame topic, and the cards waiting for the PC."""
+    """Train's lines: the drill's counter, this week's puzzle focus, the endgame topic, the exercises on
+    your own games, and the cards waiting for the PC."""
     con = db.db()
     level = training.stored_level(con)
     themes, _why = puzzles.focus_themes(con)
@@ -406,6 +408,7 @@ def train_screen() -> dict:
         "drill_line": training.counter_text(con, level),
         "puzzles_line": "Lichess puzzles · this week's focus: " + ", ".join(lichess.theme_name(t) for t in themes),
         "endgames_line": f"{topic.name}: {endgames.progress_text(con, topic.id)}",
+        "own": mobile_own.train_rows(con),
         "waiting_line": training.waiting_text(training.waiting_count(con, level)),
     }
 

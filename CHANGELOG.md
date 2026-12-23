@@ -8,6 +8,17 @@ All notable changes to Blunderprint are listed here. The format follows
 
 ### Added
 
+- Phone: *Winning and lost positions* in Progress: how many of the games you were clearly winning you won, and how many
+  lost ones you saved, with the games to tap.
+- Phone: *Train › Play it out*: play on from the winning positions in games you didn't win, against Stockfish, until you
+  win or the win is gone. Then it names the move that let it slip.
+- Phone: *Train › What's hanging?*: tap every piece that can simply be taken in a position from your own games.
+- Phone: *Where did it go wrong?*, in Train and in a game's menu: flag your own mistakes with the engine hidden, then
+  compare with what Stockfish found.
+- Phone: a mistake in a game says why it was one: what it left loose, what answers it, what that costs, and the point of
+  the better move.
+- Phone: Plan shows your phase's milestones. The ones the app can count fill in and tick themselves: slow games
+  analysed, blunders per game and the endgames.
 - Phone: what you did well, beside your mistakes. A game opens on your best move and has a *Good* tab; the Games list
   names the best thing in a game; Today shows your best move of the week; a solved drill card says you missed that move
   in your game, and a session names the mistakes you put right; Progress gets *Getting better* and *Your best moves*.

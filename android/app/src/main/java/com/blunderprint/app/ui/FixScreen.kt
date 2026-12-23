@@ -129,11 +129,11 @@ fun FixScreen(
 }
 
 /**
- * The board of the diagram to check: its picture, and a tap on any square is [onSquare] with the square's name, such
- * as "e5". The board is square and fills its width.
+ * A board to tap squares of (a diagram to check, What's hanging?): its picture, and a tap on any square is [onSquare]
+ * with the square's name, such as "e5". The board is square and fills its width.
  */
 @Composable
-private fun SquareBoard(board: Board, onSquare: (String) -> Unit) {
+internal fun SquareBoard(board: Board, onSquare: (String) -> Unit) {
     val picture = remember(board.svg) { runCatching { SVG.getFromString(board.svg) }.getOrNull() }
     var widthPx by remember { mutableFloatStateOf(0f) }
     val latestSquare by rememberUpdatedState(onSquare)

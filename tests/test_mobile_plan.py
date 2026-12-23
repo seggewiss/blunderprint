@@ -106,3 +106,30 @@ def test_the_focus_with_cards_offers_practice(con: sqlite3.Connection, wednesday
     focus = _screen()["focus"]
     assert focus["title"] == plan.FOCUS["Hung a piece"][0]
     assert focus["action"] == {"kind": "drill", "label": "Practise · 1 card", "arg": "Hung a piece"}
+
+
+def test_milestones_count_themselves_and_the_others_tick_by_hand(con):
+    from blunderprint import plan as plan_words
+    rows = {r["title"]: r for r in json.loads(mobile_plan.plan_screen())["milestones"]["rows"]}
+    slow = rows[plan_words.SLOW_GAMES_MILESTONE]
+    assert slow["line"] == "0 of 30 analysed" and slow["share"] == 0 and not slow["tickable"]
+    book = rows["Read one beginner's strategy book cover to cover"]
+    assert book["tickable"] and book["line"] == "" and book["share"] is None
+    screen = json.loads(mobile_plan.plan_milestone(book["id"], True))
+    assert screen["toast"].startswith("Milestone reached: Read one")
+    assert screen["milestones"]["text"].startswith("1 of 12 done.")
+    json.loads(mobile_plan.plan_milestone(book["id"], False))
+    assert con.execute("SELECT done, done_date FROM milestones WHERE id=?", (book["id"],)).fetchone()[:] == (0, None)
+    assert json.loads(mobile_plan.plan_milestone(slow["id"], True))["error"] == "error"
+
+    for n in range(30):
+        con.execute("""INSERT INTO games(hash, source, pgn, white, black, result, date, time_class, user_color, user_result,
+                                         analyzed, n_blunders)
+                       VALUES (?, 'lichess', '*', 'me', 'x', '1-0', '2026-12-01', 'rapid', 'white', 'win', 1, ?)""",
+                    (f"m{n}", n % 2))
+    con.commit()
+    reached = json.loads(mobile_plan.plan_screen())
+    assert reached["toast"].startswith("Milestone reached: ")
+    rows = {r["title"]: r for r in reached["milestones"]["rows"]}
+    assert rows[plan_words.SLOW_GAMES_MILESTONE]["done"] and rows[plan_words.BLUNDERS_MILESTONE]["done"]
+    assert json.loads(mobile_plan.plan_screen())["toast"] == ""

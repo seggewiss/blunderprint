@@ -33,6 +33,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.blunderprint.app.Milestone
+import com.blunderprint.app.Milestones
 import com.blunderprint.app.PlanAction
 import com.blunderprint.app.PlanDay
 import com.blunderprint.app.PlanFocus
@@ -53,6 +55,7 @@ fun PlanScreen(
     onTrain: () -> Unit,
     onGames: () -> Unit,
     onProgress: () -> Unit,
+    onMilestone: (Int, Boolean) -> Unit = { _, _ -> },
 ) {
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(plan) {
@@ -97,7 +100,65 @@ fun PlanScreen(
                 if (plan.booksLine.isNotEmpty()) {
                     Text(plan.booksLine, fontSize = 14.sp, color = TextColor)
                 }
+                plan.milestones?.let { MilestonesCard(milestones = it, onMilestone = onMilestone) }
                 Text(plan.footer, fontSize = 13.sp, color = Text2Color)
+            }
+        }
+    }
+}
+
+/** The milestones of your phase. One the app counts has its bar; the others are ticked by hand ([onMilestone]). */
+@Composable
+private fun MilestonesCard(milestones: Milestones, onMilestone: (Int, Boolean) -> Unit) {
+    Card {
+        Text(milestones.title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TextColor)
+        Text(milestones.text, fontSize = 13.sp, color = Text2Color)
+        Spacer(Modifier.height(8.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            milestones.rows.forEach { row -> MilestoneLine(row = row, onMilestone = onMilestone) }
+        }
+    }
+}
+
+@Composable
+private fun MilestoneLine(row: Milestone, onMilestone: (Int, Boolean) -> Unit) {
+    val base = Modifier
+        .fillMaxWidth()
+        .clip(RoundedCornerShape(8.dp))
+        .background(Surface2Color)
+        .defaultMinSize(minHeight = 48.dp)
+        .padding(horizontal = 12.dp, vertical = 8.dp)
+    Row(
+        if (row.tickable) {
+            base.toggleable(value = row.done, role = Role.Checkbox, onValueChange = { onMilestone(row.id, !row.done) })
+        } else {
+            base
+        },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (row.tickable) {
+            Checkbox(
+                checked = row.done,
+                onCheckedChange = null,
+                colors = CheckboxDefaults.colors(
+                    checkedColor = AccentTextColor,
+                    uncheckedColor = BorderColor,
+                    checkmarkColor = BackgroundColor,
+                ),
+            )
+        }
+        Column(
+            Modifier.weight(1f).padding(start = if (row.tickable) 8.dp else 0.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(row.title, fontSize = 15.sp, color = TextColor)
+            if (row.line.isNotEmpty()) {
+                Text(row.line, fontSize = 13.sp, color = if (row.done) GoodTextColor else Text2Color)
+            }
+            row.share?.let { share ->
+                Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(BorderColor)) {
+                    Box(Modifier.fillMaxWidth(share.toFloat().coerceIn(0f, 1f)).height(6.dp).background(AccentColor))
+                }
             }
         }
     }

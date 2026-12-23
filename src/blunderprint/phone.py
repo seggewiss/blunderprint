@@ -68,11 +68,11 @@ def close_engine() -> None:
 # ------------------------------------------------------------------ the board
 
 def board_view(board: chess.Board, orientation: chess.Color, lastmove: chess.Move | None = None, arrows=(),
-               interactive: bool = False, ask_promotion: bool = True) -> dict:
+               interactive: bool = False, ask_promotion: bool = True, fill: dict[int, str] | None = None) -> dict:
     """The board for a phone screen: the desktop's picture, and the moves you may make on it (none when it isn't
     your turn). The phone draws the selection and the targets itself, in board_svg's fill colours."""
     return {
-        "svg": board_svg.svg(board, orientation, lastmove, arrows),
+        "svg": board_svg.svg(board, orientation, lastmove, arrows, fill),
         "fen": board.fen(),
         "flip": orientation == chess.BLACK,
         "legal": [m.uci() for m in board.legal_moves] if interactive else [],

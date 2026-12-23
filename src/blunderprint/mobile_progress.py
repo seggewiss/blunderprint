@@ -7,7 +7,7 @@ import json
 import re
 import sqlite3
 
-from . import coach, db, phone, plan, praise, scope, stats
+from . import analysis, coach, db, phone, plan, playout, praise, scope, stats, swings
 
 # The desktop's colours (ui/theme.py), copied here because that module imports Qt.
 SERIES = ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef", "#eb6263"]
@@ -32,6 +32,8 @@ NO_REVIEW_TEXT = "There's no coach review yet. Your PC's coach writes one: Coach
 ROLLING_TEXT = "Rolling average over 10 games. Down is good."
 RATED_FROM = 20  # rated games in range before the rating tile shows a change: the first ones still find your level
 BEST_LIMIT = 5
+SWING_LIMIT = 5  # games named under each line of the winning and lost positions
+RESULT_WORD = {"win": "won", "draw": "drew", "loss": "lost"}
 NOT_YET = "Nothing has clearly improved in your last 10 games yet. Your focus this week is the place to start."
 
 
@@ -213,6 +215,52 @@ def _best(con: sqlite3.Connection, analysed: list[sqlite3.Row]) -> dict | None:
     return {"title": "Your best moves", "text": "Tap one to open it in the game", "rows": rows} if rows else None
 
 
+def _swing_row(kind: str, s: swings.Swing) -> dict:
+    """One game of the winning and lost positions: where it stood, how it ended, and the move to open it on."""
+    g = s.game
+    result = RESULT_WORD[g["user_result"]]
+    score = analysis.score_text(s.best)
+    where = f"move {s.last // 2 + 1}"
+    if kind == swings.LOST:
+        line = f"At worst {score}, lost until {where}, and you {result}"
+    elif swings.kept(kind, g):
+        line = f"At best {score}, and you won"
+    elif s.to_the_end:
+        line = f"At best {score}, still winning at the end, and you {result}"
+    else:
+        line = f"At best {score}, winning until {where}, and you {result}"
+    return {"title": " · ".join(x for x in (praise.day_text(g["date"]), g["opponent"] or "") if x), "line": line,
+            "good": swings.kept(kind, g), "game_id": g["id"], "ply": max(0, min(s.last, s.moves - 1))}
+
+
+def _swings(con: sqlite3.Connection, analysed: list[sqlite3.Row]) -> dict | None:
+    """'Winning and lost positions': how many of the games where you stood clearly winning you won, and how many lost ones
+    you saved, as counts (a handful of games makes no percentage). The rows are the wins that got away and the games
+    you saved. None before the first analysed game."""
+    if not analysed:
+        return None
+    won, lost = swings.find(con, analysed, swings.WINNING), swings.find(con, analysed, swings.LOST)
+    kept_won = sum(swings.kept(swings.WINNING, s.game) for s in won)
+    kept_lost = [s for s in lost if swings.kept(swings.LOST, s.game)]
+    away = [s for s in won if not swings.kept(swings.WINNING, s.game)]
+    groups = [
+        {"line": (f"You won {kept_won} of the {_count(len(won), 'game')} where you were clearly winning." if won
+                  else "You weren't clearly winning in any of these games."),
+         "good": bool(won) and kept_won == len(won),
+         "label": "Wins that got away" if away else "",
+         "rows": [_swing_row(swings.WINNING, s) for s in reversed(away[-SWING_LIMIT:])]},
+        {"line": (f"You saved {len(kept_lost)} of the {_count(len(lost), 'game')} where you were lost." if lost
+                  else "You weren't lost in any of these games."),
+         "good": bool(kept_lost) or not lost,
+         "label": "Games you saved" if kept_lost else "",
+         "rows": [_swing_row(swings.LOST, s) for s in reversed(kept_lost[-SWING_LIMIT:])]},
+    ]
+    left = playout.counts(con)
+    return {"title": "Winning and lost positions",
+            "text": "Winning is +3 or better for you at some point in the game, lost is -3 or worse. A draw saves a lost game.",
+            "groups": groups, "button": f"Play it out · {_count(left.open, 'position')}" if left.open else ""}
+
+
 def _coach_card(con: sqlite3.Connection) -> dict:
     row, review = coach.latest_review(con)
     if row is None or review is None:
@@ -243,6 +291,7 @@ def progress_screen(tc: str = "all", last: int = 20) -> dict:
         "tiles": _tiles(games, analysed, all_analysed),
         "better": _better(con),
         "best": _best(con, analysed),
+        "swings": _swings(con, analysed),
         "rating": _rating(con, tc, last),
         "errors": errors,
         "accuracy": accuracy,
