@@ -330,20 +330,20 @@ private fun StepButton(icon: Int, label: String, onClick: () -> Unit) {
     }
 }
 
-/** The pill of a category: accent text on the accent chip. */
+/** The pill of a category: accent text on the accent chip. With [good] the green pill of a good move. */
 @Composable
-internal fun Pill(text: String) {
+internal fun Pill(text: String, good: Boolean = false) {
     val shape = RoundedCornerShape(11.dp)
     Box(
         Modifier
             .height(22.dp)
             .clip(shape)
-            .background(AccentChipColor)
-            .border(1.dp, AccentLineColor, shape)
+            .background(if (good) GoodSoftColor else AccentChipColor)
+            .border(1.dp, if (good) GoodLineColor else AccentLineColor, shape)
             .padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AccentTextColor)
+        Text(text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (good) GoodTextColor else AccentTextColor)
     }
 }
 

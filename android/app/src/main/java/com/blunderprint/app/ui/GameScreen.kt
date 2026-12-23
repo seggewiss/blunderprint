@@ -53,6 +53,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -70,8 +73,9 @@ import kotlin.math.roundToInt
 
 /**
  * One game. The top bar has back and the overflow menu ([GameView.menu]; [onMenu] gets its id). Under it: the header,
- * the board (it doesn't take moves), the step row, the evaluation graph, the detail words, and the tabs Moves, My
- * mistakes and My notes. [view] is null while the game loads. [progress] is the analysis's words while it runs, or
+ * the board (it doesn't take moves), the step row, the evaluation graph, the detail words, and the tabs Moves, Good,
+ * Mistakes and Notes ([GameView.tab] is the one it opens on). A tap on a good move or a mistake calls [onFocus], which
+ * shows the position before it with its arrows. [view] is null while the game loads. [progress] is the analysis's words while it runs, or
  * null. [categories] is the category sheet of a mistake, loaded by [onOpenCategories]. [saved] is the core's "Saved".
  * [backLabel] names where the back arrow goes, for screen readers.
  */
@@ -85,6 +89,7 @@ fun GameScreen(
     onMenu: (String) -> Unit,
     onStep: (String) -> Unit,
     onGoto: (Int) -> Unit,
+    onFocus: (Int) -> Unit,
     onAnalyse: () -> Unit,
     onHideEngine: (Boolean) -> Unit,
     onOpenCategories: (Int) -> Unit,
@@ -121,6 +126,7 @@ fun GameScreen(
                     saved = saved,
                     onStep = onStep,
                     onGoto = onGoto,
+                    onFocus = onFocus,
                     onAnalyse = onAnalyse,
                     onHideEngine = onHideEngine,
                     onOpenCategories = onOpenCategories,
@@ -190,13 +196,14 @@ private fun ColumnScope.GameContent(
     saved: String,
     onStep: (String) -> Unit,
     onGoto: (Int) -> Unit,
+    onFocus: (Int) -> Unit,
     onAnalyse: () -> Unit,
     onHideEngine: (Boolean) -> Unit,
     onOpenCategories: (Int) -> Unit,
     onCategory: (Int, String) -> Unit,
     onNotes: (String) -> Unit,
 ) {
-    var tab by remember(view.id) { mutableStateOf(0) }
+    var tab by remember(view.id) { mutableStateOf(view.tab) }
     var text by remember(view.id) { mutableStateOf(view.notes) }
     var dirty by remember(view.id) { mutableStateOf(false) }
     var choosingPly by remember(view.id) { mutableStateOf<Int?>(null) }
@@ -218,7 +225,7 @@ private fun ColumnScope.GameContent(
     }
 
     Text(view.header, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = TextColor)
-    Text(view.sub, fontSize = 13.sp, color = Text2Color)
+    Text(subText(view.sub, view.subGood), fontSize = 13.sp, color = Text2Color)
     view.board?.let { board ->
         ChessBoard(board = board, onMove = {}, interactive = false)
     }
@@ -232,7 +239,7 @@ private fun ColumnScope.GameContent(
             view.label,
             fontSize = 16.sp,
             fontWeight = FontWeight.Bold,
-            color = TextColor,
+            color = styleColor(view.labelStyle) ?: TextColor,
             modifier = Modifier.weight(1f).padding(start = 8.dp),
         )
     }
@@ -251,7 +258,7 @@ private fun ColumnScope.GameContent(
         HiddenGraph(text = view.hiddenText)
     } else {
         view.graph?.let { graph ->
-            EvalGraph(graph = graph, ply = view.ply, onPly = onGoto)
+            EvalGraph(graph = graph, ply = view.shown, onPly = onGoto)
         }
     }
     if (!view.hideEngine && view.detail.isNotEmpty()) {
@@ -265,21 +272,31 @@ private fun ColumnScope.GameContent(
     }
 
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Segment(label = "Moves", selected = tab == 0, onClick = { tab = 0 }, modifier = Modifier.weight(1f))
-        Segment(
-            label = "My mistakes (${view.mistakes.size})",
-            selected = tab == 1,
-            onClick = { tab = 1 },
-            modifier = Modifier.weight(1f),
-        )
-        Segment(label = "My notes", selected = tab == 2, onClick = { tab = 2 }, modifier = Modifier.weight(1f))
+        view.tabs.forEach { item ->
+            Segment(
+                label = item.label,
+                selected = tab == item.id,
+                onClick = {
+                    // The Good and the Mistakes tab show their first move on the board.
+                    val first = when (item.id) {
+                        "good" -> view.good.firstOrNull()?.ply
+                        "mistakes" -> view.mistakes.firstOrNull()?.ply
+                        else -> null
+                    }
+                    if (tab != item.id && first != null) onFocus(first)
+                    tab = item.id
+                },
+                modifier = Modifier.weight(1f),
+            )
+        }
     }
     when (tab) {
-        0 -> MovesList(moves = view.moves, ply = view.ply, onGoto = onGoto)
-        1 -> MistakesList(
+        "moves" -> MovesList(moves = view.moves, ply = view.shown, onGoto = onGoto)
+        "good" -> GoodList(view = view, onFocus = onFocus)
+        "mistakes" -> MistakesList(
             mistakes = view.mistakes,
             empty = view.mistakesEmpty,
-            onGoto = onGoto,
+            onGoto = onFocus,
             onPickCategory = { ply ->
                 choosingPly = ply
                 onOpenCategories(ply)
@@ -336,6 +353,57 @@ private fun ColumnScope.GameContent(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+/** The line under the header, with its [good] part ("4 good moves") in green. */
+private fun subText(sub: String, good: String): AnnotatedString = buildAnnotatedString {
+    append(sub)
+    val start = if (good.isEmpty()) -1 else sub.indexOf(good)
+    if (start >= 0) addStyle(SpanStyle(color = GoodTextColor), start, start + good.length)
+}
+
+/**
+ * Your good moves: each row is the move, what it does and its kind as a pill; a tap shows it on the board. Under them
+ * what was good about the whole game. With neither, the core's words.
+ */
+@Composable
+private fun GoodList(view: GameView, onFocus: (Int) -> Unit) {
+    if (view.goodEmpty.isNotEmpty()) Text(view.goodEmpty, fontSize = 14.sp, color = Text2Color)
+    val shape = RoundedCornerShape(8.dp)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        view.good.forEach { move ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .background(Surface2Color, shape)
+                    .clickable(role = Role.Button, onClick = { onFocus(move.ply) })
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(move.move, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = GoodTextColor)
+                    Text(move.line, fontSize = 13.sp, color = Text2Color)
+                }
+                Pill(move.kind, good = true)
+            }
+        }
+        if (view.facts.isNotEmpty()) SectionLabel(view.factsTitle)
+        view.facts.forEach { fact ->
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .background(Surface2Color, shape)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text(fact.title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = TextColor)
+                Text(fact.line, fontSize = 13.sp, color = Text2Color)
             }
         }
     }

@@ -16,7 +16,7 @@ import com.blunderprint.app.SessionDone
 
 /**
  * The Session done screen: the heading ("Session done", or "Session ended" after ×), the summary of what was
- * answered, and the logged line. [moreLabel] ("5 more") with [onMore] is offered after a free puzzle session.
+ * answered, the card of your mistakes put right (or the words when nothing was solved), and the logged line. [moreLabel] ("5 more") with [onMore] is offered after a free puzzle session.
  */
 @Composable
 fun SessionDoneScreen(
@@ -36,6 +36,15 @@ fun SessionDoneScreen(
         Text(done.heading, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = TextColor)
         if (done.summary.isNotEmpty()) {
             Text(done.summary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = TextColor)
+        }
+        done.praise?.let { praise ->
+            Card(background = GoodSoftColor, border = GoodLineColor) {
+                Text(praise.title, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = TextColor)
+                Text(praise.text, fontSize = 14.sp, color = TextColor)
+            }
+        }
+        if (done.noneSolved.isNotEmpty()) {
+            Text(done.noneSolved, fontSize = 15.sp, color = TextColor)
         }
         if (done.logged.isNotEmpty()) {
             Text(done.logged, fontSize = 15.sp, color = Text2Color)

@@ -205,7 +205,8 @@ fun GamesScreen(
 
 /**
  * One game of the list: the opponent and the result on the first line, the date and the details, then the
- * accuracy or "Not analysed". A dimmed game doesn't count for training.
+ * accuracy or "Not analysed", and the best thing in the game in green when something stands out. A dimmed game doesn't
+ * count for training.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -241,6 +242,7 @@ private fun GameRowItem(row: GameRow, onOpen: () -> Unit, onLongPress: () -> Uni
         }
         Text(row.line2, fontSize = 13.sp, color = Text2Color)
         Text(row.line3, fontSize = 13.sp, color = Text2Color)
+        if (row.good.isNotEmpty()) Text(row.good, fontSize = 13.sp, color = GoodTextColor)
     }
 }
 

@@ -15,11 +15,27 @@ from collections.abc import Callable
 
 import chess
 
-from . import analysis, board_svg, db, endgames, explain, export, human, lichess, phone, plan, puzzles, srs, training
+from . import (
+    analysis,
+    board_svg,
+    db,
+    endgames,
+    explain,
+    export,
+    human,
+    lichess,
+    phone,
+    plan,
+    praise,
+    puzzles,
+    srs,
+    training,
+)
 
 TRY_ARROW = {analysis.SOLVED: board_svg.INFO_ARROW, analysis.SOUND: board_svg.SOUND_ARROW}  # else red
 SETUP_MS = 600  # before the opponent's first move of a puzzle
 REPLY_MS = 400  # before the opponent answers a right move of a puzzle
+NONE_SOLVED = "None solved this time. The cards you missed come back tomorrow."
 
 
 @dataclasses.dataclass
@@ -43,6 +59,8 @@ class _Drill:
     limit: int = 0
     done: int = 0
     solved: int = 0
+    missed: int = 0
+    found: list[tuple[str, str]] = dataclasses.field(default_factory=list)  # solved game cards: the move, the opponent
     started: float = 0.0
     include_all: bool = False
     category: str = ""        # only game cards of this category ("" for all cards, and the puzzles)
@@ -69,6 +87,7 @@ class _Drill:
 
 
 _drill: _Drill | None = None  # the drill in progress; None: none
+_ended: _Drill | None = None  # Train 10 min's drill, once over: its puzzles' done view says what it put right
 
 
 def _s(n: int) -> str:
@@ -97,6 +116,46 @@ def _count(d: _Drill, outcome: str) -> None:
     if d.session:
         d.done += 1
         d.solved += int(outcome == analysis.SOLVED)
+        d.missed += int(outcome not in (analysis.SOLVED, analysis.SOUND))
+
+
+def _opponent(c: dict) -> str:
+    return c["opponent"] or f"{c['white']} – {c['black']}"
+
+
+def _missed_before(c: dict) -> str:
+    """The day of the card's last answer when that was a miss, else ''. Ask before the new answer is counted."""
+    r = db.db().execute("""SELECT r.at, r.grade FROM drill_reviews r JOIN games g ON g.hash = r.game_hash
+                           WHERE r.kind='game' AND g.id=? AND r.ply=? ORDER BY r.at DESC, r.id DESC LIMIT 1""",
+                        (c["game_id"], c["ply"])).fetchone()
+    return r["at"][:10] if r is not None and r["grade"] == srs.AGAIN else ""
+
+
+def _solved_note(c: dict, missed: str) -> str:
+    """What a solved card of your own game says: you missed this move before, and found it now."""
+    if not missed:
+        return f"That's the move you missed against {_opponent(c)}. This time you found it."
+    when = "earlier today" if missed == db.today() else f"on {praise.day_text(missed)}"
+    return f"You missed this card {when}. This time you found it."
+
+
+def session_words(ended: _Drill | None, puzzles_done: int, puzzles_solved: int) -> tuple[dict | None, str]:
+    """The end of a session: the card of your mistakes put right (None for none), and the words when nothing at all was
+    solved ('' otherwise). ended: Train 10 min's drill, None for puzzles alone."""
+    if ended is not None and ended.found:
+        return praise.put_right(ended.found), ""
+    if puzzles_solved or (ended is not None and ended.solved):
+        return None, ""
+    if ended is not None and ended.missed:
+        return None, NONE_SOLVED
+    return None, "None solved this time. The puzzles you missed come back in the Drill." if puzzles_done else ""
+
+
+def take_ended() -> _Drill | None:
+    """Train 10 min's drill that just ended, once: its puzzles follow."""
+    global _ended
+    d, _ended = _ended, None
+    return d
 
 
 # ------------------------------------------------------------------ the cards
@@ -150,14 +209,18 @@ def _current() -> _Drill:
     return _drill
 
 
-def _lock_game(d: _Drill, c: dict, move: chess.Move, j: dict, r: srs.Review) -> None:
-    """A game card's one try is counted: the verdict, and the solution on the board when there's one."""
+def _lock_game(d: _Drill, c: dict, move: chess.Move, j: dict, r: srs.Review, missed: str) -> None:
+    """A game card's one try is counted: the verdict, and the solution on the board when there's one. missed: the day
+    you missed the card last (_missed_before)."""
     board = chess.Board(c["fen_before"])
     outcome = j["outcome"]
+    if outcome == analysis.SOLVED:
+        d.found.append((j["move"], _opponent(c)))
     d.outcome, d.answered, d.tried, d.try_text = outcome, True, [move], j["try_text"]
     d.pgn_start = d.start
     _count(d, outcome)
-    d.result = {"kind": outcome, "title": training.result_title(outcome, j["move"]), "note": j["note"],
+    note = _solved_note(c, missed) if j["note"] == training.SOLVED_NOTE else j["note"]
+    d.result = {"kind": outcome, "title": training.result_title(outcome, j["move"]), "note": note,
                 "grade": training.grade_spans(outcome, r)}
     best = j["best"]
     if best is None:  # no line to show: your move stays on the board
@@ -314,10 +377,11 @@ def _view(d: _Drill, toast: str = "", undo: bool = False, error: str = "") -> di
 
 def _finish(d: _Drill) -> str:
     """The drill is over: a Train 10 min session goes on Today (srs.log_session). Returns that sentence."""
-    global _drill
+    global _drill, _ended
     _drill = None
     if not d.session:
         return ""
+    _ended = d
     return srs.log_session(db.db(), d.done, d.solved, (time.monotonic() - d.started) / 60, d.title)
 
 
@@ -351,9 +415,10 @@ def drill_start(session: bool = False, category: str = "") -> dict:
     """Train 10 min (session=True): the due drill cards, up to the Train limit; no cards: {"next": "puzzles"}. The free
     drill (session=False) otherwise. category: only the game cards of that category (the focus's 'Practise' button), or
     training.BOOK_FILTER for the exercises from your books (the Books screen's Redo)."""
-    global _drill
+    global _drill, _ended
     con = db.db()
     level = training.stored_level(con)
+    _ended = None
     if session:
         cards, _held = training.due_cards(con, level, category=category or None)
         if not cards:
@@ -389,8 +454,9 @@ def drill_move(uci: str) -> dict:
         j = training.judge(phone.engine(), c, move)
     except Exception as exc:  # the move doesn't count: the card stays open
         return _view(d, error=f"Couldn't check the move: {exc}")
+    missed = _missed_before(c)
     r = training.lock(db.db(), c, j["outcome"], _seconds(d))
-    _lock_game(d, c, move, j, r)
+    _lock_game(d, c, move, j, r, missed)
     return _view(d)
 
 
@@ -464,11 +530,15 @@ def drill_next() -> dict:
 
 @phone.answer
 def drill_leave() -> dict:
-    """Leave the Train 10 min session: it's logged for the cards done. {"message": the sentence for Today}."""
+    """Leave the Train 10 min session: it's logged for the cards done. {"message": the sentence for Today}, and for a
+    session what it put right ("praise") or that nothing was solved ("none_solved")."""
     d = _drill
     if d is None:
         return {"message": ""}
-    return {"message": _finish(d)}
+    out: dict = {"message": _finish(d)}
+    if d.session:
+        out["praise"], out["none_solved"] = session_words(take_ended(), 0, 0)
+    return out
 
 
 @phone.answer

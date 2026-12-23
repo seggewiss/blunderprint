@@ -10,7 +10,7 @@ import sqlite3
 from collections.abc import Callable
 from typing import Protocol
 
-from . import coach, db, phone, plan, scope, secret, stats, sync, sync_words, training
+from . import coach, db, phone, plan, praise, scope, secret, stats, sync, sync_words, training
 
 HERE = "phone"
 EVERY = 15                 # minutes between sync rounds on the phone
@@ -131,6 +131,17 @@ def _first_sentence(text: str) -> str:
     return text.split(". ")[0].rstrip(".") + "." if text else ""
 
 
+def _best_move(con: sqlite3.Connection, day: dt.date) -> dict | None:
+    """Today's card for your best move of the last 7 days, and the game and move it opens (at: mobile_games.game_open)."""
+    found = praise.best_of_week(con, day)
+    if found is None:
+        return None
+    g, move = found
+    opponent = f" against {g['opponent']}" if g["opponent"] else ""
+    return {"title": "Your best move this week", "text": f"{move.label}{opponent} {move.does}",
+            "line": f"{praise.day_text(g['date'])} · Show it on the board ›", "game_id": g["id"], "at": move.ply}
+
+
 def _today() -> dict:
     con = db.db()
     day = dt.date.today()
@@ -161,6 +172,7 @@ def _today() -> dict:
         "hero_title": hero_title,
         "hero_line": hero_line,
         "due": n,
+        "best_move": _best_move(con, day),
         "games_line": (f"{len(fresh)} new game{_s(len(fresh))} since yesterday, from {sync_words.sources_text(names)}."
                        if fresh else ""),
         "tasks": tasks,

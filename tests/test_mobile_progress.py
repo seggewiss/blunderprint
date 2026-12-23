@@ -141,8 +141,13 @@ def test_tiles_and_their_subs(library: dict[str, int]) -> None:
     assert tiles["Accuracy"] == {"title": "Accuracy", "value": "75%", "sub": "average", "good": None}
     assert tiles["Blunders per game"] == {"title": "Blunders per game", "value": "0.5", "sub": "average", "good": None}
     assert tiles["Score"] == {"title": "Score", "value": "50%", "sub": "1 win in 3 games", "good": None}
-    assert tiles["Current rating"] == {"title": "Current rating", "value": "1250", "sub": "rapid · +50 in range",
-                                       "good": True}
+    assert tiles["Current rating"] == {"title": "Current rating", "value": "1250", "sub": "rapid", "good": None}
+
+
+def test_the_rating_tile_shows_a_change_from_20_rated_games(library: dict[str, int], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(mobile_progress, "RATED_FROM", 3)
+    tiles = {t["title"]: t for t in _view(mobile_progress.progress_screen())["tiles"]}
+    assert tiles["Current rating"]["sub"] == "rapid · +50 in range" and tiles["Current rating"]["good"] is True
 
 
 def test_the_range_and_the_time_control_filter_the_games(library: dict[str, int]) -> None:
