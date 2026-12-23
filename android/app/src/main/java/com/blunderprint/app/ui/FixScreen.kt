@@ -30,7 +30,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -154,7 +153,7 @@ internal fun SquareBoard(board: Board, onSquare: (String) -> Unit) {
             .onSizeChanged { widthPx = it.width.toFloat() }
             .pointerInput(board.flip) {
                 detectTapGestures { offset ->
-                    squareUnder(offset, widthPx, board.flip)?.let { latestSquare(it) }
+                    squareAt(offset, widthPx, board.flip)?.let { latestSquare(it) }
                 }
             },
     ) { }
@@ -193,15 +192,4 @@ private fun PieceCell(piece: Choice, onClick: () -> Unit, modifier: Modifier) {
         Text(pieceGlyphs[piece.id].orEmpty(), fontSize = 28.sp, color = TextColor)
         Text(piece.label, fontSize = 11.sp, color = Text2Color, textAlign = TextAlign.Center)
     }
-}
-
-/** The square under [position] on a board [size] pixels wide, with the board turned if [flip]; null outside the board. */
-private fun squareUnder(position: Offset, size: Float, flip: Boolean): String? {
-    if (size <= 0f || position.x < 0f || position.y < 0f || position.x >= size || position.y >= size) return null
-    val cell = size / 8f
-    val col = (position.x / cell).toInt().coerceIn(0, 7)
-    val row = (position.y / cell).toInt().coerceIn(0, 7)
-    val file = if (flip) 7 - col else col
-    val rank = if (flip) row else 7 - row
-    return "${'a' + file}${'1' + rank}"
 }

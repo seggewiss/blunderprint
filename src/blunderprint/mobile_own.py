@@ -96,9 +96,11 @@ class _Playout(_Base):
     title = "Play it out"
     area = "Play"
 
-    def __init__(self) -> None:
+    def __init__(self, game_id: int = 0) -> None:
         super().__init__()
         self.att: playout.Attempt | None = None
+        if game_id > 0:
+            self.row(str(game_id))
 
     def _finished(self, won: bool) -> None:
         self.answered += 1
@@ -283,7 +285,7 @@ class _Spot(_Base):
     def __init__(self, game_id: int = 0) -> None:
         super().__init__()
         self.game: sqlite3.Row | None = None
-        self.direct = game_id > 0  # opened from the game's own screen: back goes there
+        self.direct = game_id > 0  # opened from the game's own screen or Today: back goes there
         self.boards: list[chess.Board] = []
         self.moves: list[chess.Move] = []
         self.flags: set[int] = set()
@@ -341,7 +343,7 @@ class _Spot(_Base):
     def view(self) -> dict:
         if self.game is None:
             return self._list()
-        back = "Back to the game" if self.direct else "Back to the list"
+        back = "Back" if self.direct else "Back to the list"
         me = chess.WHITE if self.game["user_color"] == "white" else chess.BLACK
         if self.found is not None:
             return self._compared(back, me)
@@ -449,10 +451,11 @@ def _current() -> _Playout | _Hanging | _Spot:
 
 @phone.answer
 def own_open(kind: str, game_id: int = 0) -> dict:
-    """Open an exercise: 'playout', 'hanging' or 'spot' (game_id: that game at once, else the list)."""
+    """Open an exercise: 'playout', 'hanging' or 'spot'. game_id: that game's position or moves at once, else
+    the list."""
     global _open
     if kind == own.PLAYOUT:
-        _open = _Playout()
+        _open = _Playout(game_id)
     elif kind == own.HANGING:
         _open = _Hanging()
     elif kind == own.SPOT:

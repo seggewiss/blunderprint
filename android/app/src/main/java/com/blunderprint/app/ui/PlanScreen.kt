@@ -21,6 +21,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -33,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.blunderprint.app.DailyGame
 import com.blunderprint.app.Milestone
 import com.blunderprint.app.Milestones
 import com.blunderprint.app.PlanAction
@@ -51,11 +53,9 @@ fun PlanScreen(
     plan: PlanView?,
     onFocus: (PlanAction) -> Unit,
     onTick: (Int, String, Boolean) -> Unit,
-    onToday: () -> Unit,
-    onTrain: () -> Unit,
-    onGames: () -> Unit,
-    onProgress: () -> Unit,
+    onPlace: (Place) -> Unit,
     onMilestone: (Int, Boolean) -> Unit = { _, _ -> },
+    onDaily: (Boolean) -> Unit = {},
 ) {
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(plan) {
@@ -67,14 +67,7 @@ fun PlanScreen(
         containerColor = BackgroundColor,
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
-            PlacesBar(
-                selected = Place.PLAN,
-                onToday = onToday,
-                onTrain = onTrain,
-                onGames = onGames,
-                onProgress = onProgress,
-                onPlan = {},
-            )
+            PlacesBar(selected = Place.PLAN, onPlace = onPlace)
         },
     ) { padding ->
         Column(
@@ -96,6 +89,7 @@ fun PlanScreen(
                 Text(plan.title, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = TextColor)
                 Text(plan.sub, fontSize = 14.sp, color = Text2Color)
                 plan.focus?.let { focus -> FocusCard(focus = focus, onFocus = onFocus) }
+                plan.daily?.let { DailyCard(daily = it, onDaily = onDaily) }
                 plan.days.forEach { day -> DayCard(day = day, onTick = onTick) }
                 if (plan.booksLine.isNotEmpty()) {
                     Text(plan.booksLine, fontSize = 14.sp, color = TextColor)
@@ -103,6 +97,26 @@ fun PlanScreen(
                 plan.milestones?.let { MilestonesCard(milestones = it, onMilestone = onMilestone) }
                 Text(plan.footer, fontSize = 13.sp, color = Text2Color)
             }
+        }
+    }
+}
+
+/** The switch that puts a slow game and its analysis on every day. */
+@Composable
+private fun DailyCard(daily: DailyGame, onDaily: (Boolean) -> Unit) {
+    Card {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .toggleable(value = daily.on, role = Role.Switch, onValueChange = onDaily),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(daily.title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TextColor)
+                Text(daily.text, fontSize = 13.sp, color = Text2Color)
+            }
+            Switch(checked = daily.on, onCheckedChange = null)
         }
     }
 }

@@ -2,8 +2,6 @@ package com.blunderprint.app.ui
 
 import android.content.res.Configuration
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,12 +13,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -28,13 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.blunderprint.app.ExerciseDone
@@ -219,38 +209,9 @@ private fun MarkCard(mark: ExerciseMark, onMark: (Boolean) -> Unit) {
 @Composable
 private fun LineRow(line: ExerciseLine, onStep: (Int) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        LineStep(icon = R.drawable.ic_chevron_left, label = "Back one move", onClick = { onStep(-1) })
-        LineStep(icon = R.drawable.ic_chevron_right, label = "Forward one move", onClick = { onStep(1) })
-        Text(lineText(line), fontSize = 13.sp, color = Text2Color, modifier = Modifier.weight(1f))
-    }
-}
-
-/** A 44 dp arrow of the line. */
-@Composable
-private fun LineStep(icon: Int, label: String, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(6.dp)
-    Box(
-        Modifier
-            .size(44.dp)
-            .clip(shape)
-            .background(SurfaceColor)
-            .border(1.dp, BorderColor, shape)
-            .clickable(role = Role.Button, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(painter = painterResource(icon), contentDescription = label, tint = TextColor)
-    }
-}
-
-/** The moves of the line, with the one on the board (the last of the first [ExerciseLine.pos]) highlighted. */
-private fun lineText(line: ExerciseLine): AnnotatedString = buildAnnotatedString {
-    line.labels.forEachIndexed { index, label ->
-        if (index > 0) append(" ")
-        if (index == line.pos - 1) {
-            withStyle(SpanStyle(color = TextColor, background = AccentLineColor)) { append(label) }
-        } else {
-            append(label)
-        }
+        StepButton(icon = R.drawable.ic_chevron_left, label = "Back one move", onClick = { onStep(-1) })
+        StepButton(icon = R.drawable.ic_chevron_right, label = "Forward one move", onClick = { onStep(1) })
+        Text(lineText(line.labels, line.pos), fontSize = 13.sp, color = Text2Color, modifier = Modifier.weight(1f))
     }
 }
 

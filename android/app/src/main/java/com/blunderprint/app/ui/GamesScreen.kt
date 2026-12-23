@@ -1,8 +1,5 @@
 package com.blunderprint.app.ui
 
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -25,7 +22,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -69,10 +65,7 @@ fun GamesScreen(
     onAction: (String) -> Unit,
     onDismissActions: () -> Unit,
     onToastShown: () -> Unit,
-    onToday: () -> Unit,
-    onTrain: () -> Unit,
-    onProgress: () -> Unit,
-    onPlan: () -> Unit,
+    onPlace: (Place) -> Unit,
 ) {
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(toast) {
@@ -85,14 +78,7 @@ fun GamesScreen(
         containerColor = BackgroundColor,
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
-            PlacesBar(
-                selected = Place.GAMES,
-                onToday = onToday,
-                onTrain = onTrain,
-                onGames = {},
-                onProgress = onProgress,
-                onPlan = onPlan,
-            )
+            PlacesBar(selected = Place.GAMES, onPlace = onPlace)
         },
     ) { padding ->
         LazyColumn(
@@ -244,9 +230,4 @@ private fun GameRowItem(row: GameRow, onOpen: () -> Unit, onLongPress: () -> Uni
         Text(row.line3, fontSize = 13.sp, color = Text2Color)
         if (row.good.isNotEmpty()) Text(row.good, fontSize = 13.sp, color = GoodTextColor)
     }
-}
-
-/** Opens [url] in the browser, or in the app that opens web links. */
-fun openWebsite(context: Context, url: String) {
-    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
 }

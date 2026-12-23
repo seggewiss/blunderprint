@@ -295,7 +295,7 @@ def test_flag_compare_and_look(con: sqlite3.Connection) -> None:
 
 def test_from_the_games_own_screen_back_leaves(con: sqlite3.Connection) -> None:
     game = add_game(con, 1, "loss", [0, 0, 0])
-    assert view(mobile_own.own_open("spot", game))["back"] == "Back to the game"
+    assert view(mobile_own.own_open("spot", game))["back"] == "Back"
     assert view(mobile_own.own_back())["closed"]
     view(mobile_own.own_open("spot", game))
     out = view(mobile_own.own_button("compare"))

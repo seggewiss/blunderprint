@@ -27,6 +27,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,15 +43,17 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.blunderprint.app.BestMove
+import com.blunderprint.app.DayPick
 import com.blunderprint.app.PlanTask
+import com.blunderprint.app.TaskAction
 import com.blunderprint.app.Today
 import kotlin.math.max
 
 /**
  * The Today screen: the hero box with Start training ([onStartTraining]), your best move of the week when there is one
- * (a tap calls [onBestMove]), the games line, the day's tasks (ticking
- * one calls [onTick]), the week's progress and the focus. The places bar at the bottom opens Train, Games, Progress and
- * Plan with [onTrain], [onGames], [onProgress] and [onPlan]. [today] is null while loading.
+ * (a tap calls [onBestMove]), the games line, the exercise picked for the day ([onPick]), the day's tasks (ticking one
+ * calls [onTick], its button [onAction]), the week's progress and the focus, and the places bar ([onPlace]). [today] is
+ * null while loading.
  */
 @Composable
 fun TodayScreen(
@@ -59,10 +62,9 @@ fun TodayScreen(
     onSettings: () -> Unit,
     onStartTraining: () -> Unit,
     onBestMove: (BestMove) -> Unit,
-    onTrain: () -> Unit,
-    onGames: () -> Unit,
-    onProgress: () -> Unit,
-    onPlan: () -> Unit,
+    onPlace: (Place) -> Unit,
+    onPick: (DayPick) -> Unit = {},
+    onAction: (TaskAction) -> Unit = {},
 ) {
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
     LazyColumn(
@@ -138,12 +140,16 @@ fun TodayScreen(
                     }
                 }
             }
+            today.pick?.let { pick ->
+                item { SectionLabel("Picked for you") }
+                item { PickCard(pick = pick, onPick = onPick) }
+            }
             item { SectionLabel("Your day") }
             if (today.restDay.isNotEmpty()) {
                 item { Text(today.restDay, fontSize = 15.sp, color = Text2Color) }
             } else {
                 items(today.tasks, key = { it.id }) { task ->
-                    TaskRow(task = task, onTick = onTick)
+                    TaskRow(task = task, onTick = onTick, onAction = onAction)
                 }
             }
             item {
@@ -191,20 +197,32 @@ fun TodayScreen(
             }
         }
     }
-    PlacesBar(
-        selected = Place.TODAY,
-        onToday = {},
-        onTrain = onTrain,
-        onGames = onGames,
-        onProgress = onProgress,
-        onPlan = onPlan,
-    )
+    PlacesBar(selected = Place.TODAY, onPlace = onPlace)
     }
 }
 
-/** One task of the day: a whole-row checkbox with its title and minutes. */
+/** The exercise of the day: its title, how long it takes, why it's this one, and its button until it's done. */
 @Composable
-private fun TaskRow(task: PlanTask, onTick: (Int, Boolean) -> Unit) {
+private fun PickCard(pick: DayPick, onPick: (DayPick) -> Unit) {
+    Card {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(pick.title, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = TextColor)
+            Text(pick.minutesText, fontSize = 13.sp, color = if (pick.done) GoodTextColor else Text2Color)
+        }
+        Text(pick.line, fontSize = 14.sp, color = Text2Color)
+        if (pick.button.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            SecondaryButton(text = pick.button, onClick = { onPick(pick) })
+        }
+    }
+}
+
+/**
+ * One task of the day: a whole-row checkbox with its title, its line and its minutes. A task that starts something has
+ * its button there instead of the minutes until it's done.
+ */
+@Composable
+private fun TaskRow(task: PlanTask, onTick: (Int, Boolean) -> Unit, onAction: (TaskAction) -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -229,13 +247,22 @@ private fun TaskRow(task: PlanTask, onTick: (Int, Boolean) -> Unit) {
                 checkmarkColor = BackgroundColor,
             ),
         )
-        Text(
-            task.title,
-            fontSize = 15.sp,
-            color = if (task.done) Text2Color else TextColor,
-            textDecoration = if (task.done) TextDecoration.LineThrough else null,
-            modifier = Modifier.weight(1f).padding(start = 8.dp),
-        )
-        Text("${task.minutes} min", fontSize = 13.sp, color = Text2Color)
+        Column(Modifier.weight(1f).padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 4.dp)) {
+            Text(
+                task.title,
+                fontSize = 15.sp,
+                color = if (task.done) Text2Color else TextColor,
+                textDecoration = if (task.done) TextDecoration.LineThrough else null,
+            )
+            if (task.line.isNotEmpty()) Text(task.line, fontSize = 13.sp, color = Text2Color)
+        }
+        val action = task.action
+        if (action != null && !task.done) {
+            TextButton(onClick = { onAction(action) }) {
+                Text(action.label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = AccentTextColor)
+            }
+        } else {
+            Text("${task.minutes} min", fontSize = 13.sp, color = Text2Color)
+        }
     }
 }

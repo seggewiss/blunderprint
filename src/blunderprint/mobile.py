@@ -10,7 +10,7 @@ import sqlite3
 from collections.abc import Callable
 from typing import Protocol
 
-from . import coach, db, phone, plan, praise, scope, secret, stats, sync, sync_words, training
+from . import coach, daily, db, phone, picks, plan, praise, scope, secret, stats, sync, sync_words, training
 
 HERE = "phone"
 EVERY = 15                 # minutes between sync rounds on the phone
@@ -151,10 +151,13 @@ def _today() -> dict:
                         ((day - dt.timedelta(days=1)).isoformat(),)).fetchall()
     origins = {r[0] or "otb" for r in fresh}
     names = [scope.ORIGIN_NAMES[o] for o in scope.ORIGIN_NAMES if o in origins]
+    daily.settle(con, day)
+    more = daily.details(con, day)
     planned = con.execute("SELECT * FROM plan_tasks WHERE weekday=? ORDER BY sort", (day.weekday(),)).fetchall()
     done = {r[0] for r in con.execute("SELECT plan_task FROM training_log WHERE date=? AND plan_task IS NOT NULL",
                                       (day.isoformat(),))}
-    tasks = [{"id": t["id"], "title": t["title"], "minutes": t["minutes"], "done": t["id"] in done} for t in planned]
+    tasks = [{"id": t["id"], "title": t["title"], "minutes": t["minutes"], "done": t["id"] in done,
+              **more.get(t["id"], {"line": "", "action": None})} for t in planned]
     goal = stats.week_goal(con)
     week = sum(d["minutes"] for d in stats.week_days(con, day))
     row, review = coach.latest_review(con)
@@ -175,6 +178,7 @@ def _today() -> dict:
         "best_move": _best_move(con, day),
         "games_line": (f"{len(fresh)} new game{_s(len(fresh))} since yesterday, from {sync_words.sources_text(names)}."
                        if fresh else ""),
+        "pick": picks.card(con, day),
         "tasks": tasks,
         "rest_day": "" if tasks else "Rest day. Nothing planned for today.",
         "week_line": f"{week} of {goal} min" if goal else f"{week} min",
@@ -299,6 +303,8 @@ def tick(task_id: int, done: bool) -> dict:
     con = db.db()
     task = con.execute("SELECT * FROM plan_tasks WHERE id=?", (task_id,)).fetchone()
     day = db.today()
+    if not done and daily.counted(con, task_id, dt.date.today()):
+        return _today()  # the game is in the library: its tick stays
     con.execute("DELETE FROM training_log WHERE date=? AND plan_task=?", (day, task_id))
     if done and task is not None:
         con.execute("INSERT INTO training_log(date, area, minutes, task, plan_task) VALUES (?,?,?,?,?)",

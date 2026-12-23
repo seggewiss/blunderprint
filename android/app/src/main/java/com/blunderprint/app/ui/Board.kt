@@ -31,7 +31,6 @@ import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.blunderprint.app.Board
 import com.caverock.androidsvg.SVG
@@ -176,7 +175,7 @@ fun ChessBoard(
 }
 
 /** The square under [position] on a board [size] pixels wide, or null outside the board. */
-private fun squareAt(position: Offset, size: Float, flip: Boolean): String? {
+internal fun squareAt(position: Offset, size: Float, flip: Boolean): String? {
     if (size <= 0f || position.x < 0f || position.y < 0f || position.x >= size || position.y >= size) return null
     val cell = size / 8f
     val col = (position.x / cell).toInt().coerceIn(0, 7)

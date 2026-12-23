@@ -48,7 +48,8 @@ import com.blunderprint.app.SwingsCard
  * The Progress place: the scope line and the change line, the filters ([onTimeControl] with a time control's id,
  * [onRange] with a range's id), the coach card (its button calls [onCoach]), the tiles two to a row, the three charts,
  * the bar lists, the openings and the recent mistakes. Between the tiles and the charts: what is getting better and your
- * best moves. A tap on a best move or a mistake calls [onMove] with the game's id and the ply. The places bar opens Today, Train, Games and Plan. [view] is null while loading. The screen scrolls.
+ * best moves. A tap on a best move or a mistake calls [onMove] with the game's id and the ply. [view] is null while
+ * loading. The screen scrolls.
  */
 @Composable
 fun ProgressScreen(
@@ -57,23 +58,13 @@ fun ProgressScreen(
     onRange: (Int) -> Unit,
     onCoach: () -> Unit,
     onMove: (Int, Int) -> Unit,
-    onToday: () -> Unit,
-    onTrain: () -> Unit,
-    onGames: () -> Unit,
-    onPlan: () -> Unit,
+    onPlace: (Place) -> Unit,
     onPlayOut: () -> Unit = {},
 ) {
     Scaffold(
         containerColor = BackgroundColor,
         bottomBar = {
-            PlacesBar(
-                selected = Place.PROGRESS,
-                onToday = onToday,
-                onTrain = onTrain,
-                onGames = onGames,
-                onProgress = {},
-                onPlan = onPlan,
-            )
+            PlacesBar(selected = Place.PROGRESS, onPlace = onPlace)
         },
     ) { padding ->
         Column(
