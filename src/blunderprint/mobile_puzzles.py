@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 
 import chess
 
-from . import board_svg, db, explain, export, lichess, phone, puzzles, training
+from . import board_svg, db, explain, export, lichess, mobile_train, phone, puzzles, training
 
 COUNT = 10           # a session started from the controls: the desktop's count
 LOW_WATER = 3        # fetch ahead when fewer puzzles than this are waiting
@@ -30,6 +30,7 @@ class _Play:
     session: puzzles.Session | None = None
     last: puzzles.Session | None = None  # the session 'more' repeats
     joined: str = ""                     # a Train 10 min's drill summary, joined to the done view
+    ended: mobile_train._Drill | None = None  # that drill, for what it put right  # pyright: ignore[reportPrivateUsage]
     queue: list[tuple[dict, str]] = field(default_factory=list)  # (puzzle, theme it was fetched for)
     current: tuple[dict, str] | None = None
     solver: puzzles.Solver | None = None
@@ -188,6 +189,8 @@ def _done(done: dict) -> dict:
     view = _base("done", done["heading"])
     view["summary"] = done["summary"]
     view["logged"] = done["logged"]
+    view["praise"] = done["praise"]
+    view["none_solved"] = done["none_solved"]
     view["more_label"] = done["more_label"]
     return view
 
@@ -328,12 +331,13 @@ def _close(quiet: bool = False) -> None:
     logged = puzzles.finish_session(con, sess, minutes)
     n, solved = len(sess.done), sum(1 for d in sess.done if d[2])
     summary = " · ".join(x for x in (p.joined, puzzles.session_summary(n, solved) if n else "") if x)
-    p.session, p.joined, p.queue = None, "", []
+    right, none_solved = mobile_train.session_words(p.ended, n, solved)
+    p.session, p.joined, p.ended, p.queue = None, "", None, []
     _clear_round()
     if quiet:
         return
     p.done = {"heading": puzzles.SESSION_DONE if n >= sess.count else puzzles.SESSION_ENDED, "summary": summary,
-              "logged": logged, "more_label": puzzles.more_label(sess.count)}
+              "logged": logged, "praise": right, "none_solved": none_solved, "more_label": puzzles.more_label(sess.count)}
 
 
 def _begin(sess: puzzles.Session, joined: str = "") -> dict:
@@ -343,6 +347,7 @@ def _begin(sess: puzzles.Session, joined: str = "") -> dict:
     _clear_round()
     p.session, p.last, p.started, p.done = sess, sess, time.monotonic(), None
     p.joined = joined
+    p.ended = mobile_train.take_ended() if sess.title == training.TRAIN_TITLE else None
     p.heading = puzzles.LOADING
     _load_next()
     return _view()

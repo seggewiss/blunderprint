@@ -33,11 +33,17 @@ data class SyncScreen(
 /** One task of today's plan. */
 data class PlanTask(val id: Int, val title: String, val minutes: Int, val done: Boolean)
 
-/** What the Today screen shows. [due] is how many drill cards are due. */
+/** Your best move of the week on Today: its card's [title], [text] and [line], and the game and move ([at]) it opens. */
+data class BestMove(val title: String, val text: String, val line: String, val gameId: Int, val at: Int)
+
+/** A card that says what went well: its title and text. */
+data class Praise(val title: String, val text: String)
+
+/** What the Today screen shows. [due] is how many drill cards are due, [bestMove] null when the week has none. */
 data class Today(
     val date: String, val heroTitle: String, val heroLine: String, val due: Int, val gamesLine: String,
     val tasks: List<PlanTask>, val restDay: String, val weekLine: String, val weekMinutes: Int, val weekGoal: Int,
-    val focusTitle: String, val focusText: String, val problem: Problem?,
+    val focusTitle: String, val focusText: String, val problem: Problem?, val bestMove: BestMove? = null,
 )
 
 /** Styled text from the core: [style, text] pairs. Styles are words: "b" bold, and one colour (good, warning, ...). */
@@ -98,7 +104,7 @@ data class DrillView(
     val logged: String,
 )
 
-/** The Puzzles' answer. [summary] and [logged] are filled when the session is done. */
+/** The Puzzles' answer. [summary], [logged], [praise] and [noneSolved] are filled when the session is done. */
 data class PuzzleView(
     val top: String,
     val state: String,
@@ -118,6 +124,8 @@ data class PuzzleView(
     val error: String?,
     val summary: String,
     val logged: String,
+    val praise: Praise? = null,
+    val noneSolved: String = "",
 )
 
 /** Which buttons of an endgame are shown, and whether each is enabled (takeback, playon, hint, giveup). */
@@ -182,8 +190,17 @@ data class EndgamesMenu(
     val canDone: Boolean,
 )
 
-/** The Session done screen: the heading, the summary and the logged line. */
-data class SessionDone(val heading: String, val summary: String, val logged: String)
+/**
+ * The Session done screen: the heading, the summary and the logged line; [praise] is the card of your mistakes put right
+ * (null for none) and [noneSolved] the words when nothing was solved ("" otherwise).
+ */
+data class SessionDone(
+    val heading: String,
+    val summary: String,
+    val logged: String,
+    val praise: Praise? = null,
+    val noneSolved: String = "",
+)
 
 /** The kinds of mistake the Drill can change a card to, and the current one. */
 data class Categories(val categories: List<String>, val current: String)
@@ -194,7 +211,10 @@ data class Pgn(val pgn: String, val name: String)
 /** One filter of the Games list: its id ("all", "count" or "other"), its label and whether it is the one shown. */
 data class GameFilter(val id: String, val label: String, val selected: Boolean)
 
-/** One game row of the Games list. [result] is "Win", "Loss", "Draw" or "" and [resultStyle] its colour word. */
+/**
+ * One game row of the Games list. [result] is "Win", "Loss", "Draw" or "" and [resultStyle] its colour word; [good] is
+ * the best thing in the game, "" when nothing stands out.
+ */
 data class GameRow(
     val id: Int,
     val opponent: String,
@@ -203,6 +223,7 @@ data class GameRow(
     val line2: String,
     val line3: String,
     val dimmed: Boolean,
+    val good: String = "",
 )
 
 /** The Games list: its filters, search and count lines, the rows, and the empty state. */
@@ -251,13 +272,24 @@ data class GameMistake(
     val better: String,
 )
 
+/** One of your good moves: its ply, move text with its mark ("13...Nxg4!"), what it does and its kind (the pill). */
+data class GoodMove(val ply: Int, val move: String, val line: String, val kind: String)
+
+/** Something good about the whole game: its title ("You came back") and its line. */
+data class GameFact(val title: String, val line: String)
+
+/** One tab of a game: its id ("moves", "good", "mistakes" or "notes") and its label. */
+data class GameTab(val id: String, val label: String)
+
 /** One item of a game's overflow menu: its id ("share", "website", "analyse" or "flip") and label. */
 data class GameMenuItem(val id: String, val label: String)
 
 /**
  * One game, opened: its header and sub-line, the board, the current move's label and ply, the graph (null when the
  * game isn't analysed or the engine is hidden), the detail words, the move list, your mistakes, your notes, and the
- * overflow menu. [analysing] is true while the game is being analysed.
+ * overflow menu. [analysing] is true while the game is being analysed. [subGood] is the part of [sub] in green, [shown]
+ * the ply of the move the label names (a mistake or good move is shown on the board before it), [tab] the tab the game
+ * opens on, and [good], [facts] and [goodEmpty] fill the Good tab.
  */
 data class GameView(
     val id: Int = 0,
@@ -281,6 +313,15 @@ data class GameView(
     val menu: List<GameMenuItem> = emptyList(),
     val analysing: Boolean = false,
     val problem: Problem? = null,
+    val subGood: String = "",
+    val labelStyle: String = "",
+    val shown: Int = 0,
+    val tab: String = "moves",
+    val tabs: List<GameTab> = emptyList(),
+    val good: List<GoodMove> = emptyList(),
+    val goodEmpty: String = "",
+    val factsTitle: String = "",
+    val facts: List<GameFact> = emptyList(),
 )
 
 /** One option of the category sheet: its id, its label and whether it is the current one. */
@@ -454,6 +495,15 @@ internal fun parseToday(json: String): Today {
         focusTitle = o.optString("focus_title"),
         focusText = o.optString("focus_text"),
         problem = null,
+        bestMove = o.optJSONObject("best_move")?.let { m ->
+            BestMove(
+                title = m.optString("title"),
+                text = m.optString("text"),
+                line = m.optString("line"),
+                gameId = m.optInt("game_id"),
+                at = m.optInt("at"),
+            )
+        },
     )
 }
 
@@ -552,6 +602,8 @@ internal fun parsePuzzle(json: String): PuzzleView {
         error = errorOf(o),
         summary = o.optString("summary"),
         logged = o.optString("logged"),
+        praise = o.praise(),
+        noneSolved = o.optString("none_solved"),
     )
 }
 
@@ -639,7 +691,25 @@ internal fun parseDone(json: String): SessionDone {
         heading = o.optString("heading"),
         summary = o.optString("summary").ifEmpty { o.optString("message") },
         logged = o.optString("logged"),
+        praise = o.praise(),
+        noneSolved = o.optString("none_solved"),
     )
+}
+
+/** The drill, left: the words of its log as [SessionDone.logged] (or of an error), and what a session put right. */
+internal fun parseDrillLeave(json: String): SessionDone {
+    val o = JSONObject(json)
+    return SessionDone(
+        heading = "",
+        summary = "",
+        logged = parseMessage(json),
+        praise = o.praise(),
+        noneSolved = o.optString("none_solved"),
+    )
+}
+
+private fun JSONObject.praise(): Praise? = optJSONObject("praise")?.let { p ->
+    Praise(title = p.optString("title"), text = p.optString("text"))
 }
 
 /** The words of an answer that has a "message" (such as the endgames' Done for today), or of its error. */
@@ -682,6 +752,7 @@ internal fun parseGamesList(json: String): GamesList {
                 line2 = r.optString("line2"),
                 line3 = r.optString("line3"),
                 dimmed = r.optBoolean("dimmed"),
+                good = r.optString("good"),
             )
         },
         empty = o.optJSONObject("empty")?.let { e -> Empty(title = e.optString("heading"), text = e.optString("text")) },
@@ -773,6 +844,17 @@ internal fun parseGameView(json: String): GameView {
             GameMenuItem(id = m.optString("id"), label = m.optString("label"))
         },
         analysing = o.optBoolean("analysing"),
+        subGood = o.optString("sub_good"),
+        labelStyle = o.optString("label_style"),
+        shown = o.optInt("shown", o.optInt("ply")),
+        tab = o.optString("tab", "moves"),
+        tabs = o.optJSONArray("tabs").objects().map { t -> GameTab(id = t.optString("id"), label = t.optString("label")) },
+        good = o.optJSONArray("good").objects().map { m ->
+            GoodMove(ply = m.optInt("ply"), move = m.optString("move"), line = m.optString("line"), kind = m.optString("kind"))
+        },
+        goodEmpty = o.optString("good_empty"),
+        factsTitle = o.optString("facts_title"),
+        facts = o.optJSONArray("facts").objects().map { f -> GameFact(title = f.optString("title"), line = f.optString("line")) },
     )
 }
 
@@ -1684,6 +1766,18 @@ data class MistakeRow(val title: String, val line: String, val gameId: Int, val 
 data class RecentList(val title: String, val text: String, val rows: List<MistakeRow>)
 
 /**
+ * The Getting better card: its title and text, and what clearly improved, each a name and its numbers. [good] is
+ * whether there is something.
+ */
+data class BetterCard(val title: String, val text: String, val good: Boolean, val rows: List<Praise>)
+
+/** One of your best moves: the move with its mark, its line, and the game and ply to open. */
+data class BestRow(val move: String, val line: String, val gameId: Int, val ply: Int)
+
+/** The best moves list: its title, text and rows. */
+data class BestList(val title: String, val text: String, val rows: List<BestRow>)
+
+/**
  * The Progress screen: its scope, the filters (the [tcs] and [ranges], with the ones chosen as [tc] and [last]), the
  * empty state, the coach card, the tiles, the three charts, the bar lists, the openings and the recent mistakes.
  * [problem] is set when the call failed.
@@ -1705,6 +1799,8 @@ data class ProgressView(
     val openings: OpeningsList? = null,
     val recent: RecentList? = null,
     val problem: Problem? = null,
+    val better: BetterCard? = null,
+    val best: BestList? = null,
 )
 
 /** One weakness of a coach review: its number (from 1), its title, its evidence and its fix. */
@@ -1799,6 +1895,23 @@ internal fun parseProgress(json: String): ProgressView {
         },
         tiles = o.optJSONArray("tiles").objects().map { t ->
             ProgressTile(title = t.optString("title"), value = t.optString("value"), sub = t.optString("sub"), good = t.optBooleanOrNull("good"))
+        },
+        better = o.optJSONObject("better")?.let { b ->
+            BetterCard(
+                title = b.optString("title"),
+                text = b.optString("text"),
+                good = b.optBoolean("good"),
+                rows = b.optJSONArray("rows").objects().map { r -> Praise(title = r.optString("title"), text = r.optString("text")) },
+            )
+        },
+        best = o.optJSONObject("best")?.let { b ->
+            BestList(
+                title = b.optString("title"),
+                text = b.optString("text"),
+                rows = b.optJSONArray("rows").objects().map { r ->
+                    BestRow(move = r.optString("move"), line = r.optString("line"), gameId = r.optInt("game_id"), ply = r.optInt("ply"))
+                },
+            )
         },
         rating = o.chart("rating"),
         errors = o.chart("errors"),

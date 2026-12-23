@@ -1,6 +1,7 @@
 package com.blunderprint.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,12 +41,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.blunderprint.app.BestMove
 import com.blunderprint.app.PlanTask
 import com.blunderprint.app.Today
 import kotlin.math.max
 
 /**
- * The Today screen: the hero box with Start training ([onStartTraining]), the games line, the day's tasks (ticking
+ * The Today screen: the hero box with Start training ([onStartTraining]), your best move of the week when there is one
+ * (a tap calls [onBestMove]), the games line, the day's tasks (ticking
  * one calls [onTick]), the week's progress and the focus. The places bar at the bottom opens Train, Games, Progress and
  * Plan with [onTrain], [onGames], [onProgress] and [onPlan]. [today] is null while loading.
  */
@@ -55,6 +58,7 @@ fun TodayScreen(
     onTick: (id: Int, done: Boolean) -> Unit,
     onSettings: () -> Unit,
     onStartTraining: () -> Unit,
+    onBestMove: (BestMove) -> Unit,
     onTrain: () -> Unit,
     onGames: () -> Unit,
     onProgress: () -> Unit,
@@ -110,6 +114,21 @@ fun TodayScreen(
                     Text(today.heroLine, fontSize = 14.sp, color = Text2Color)
                     Spacer(Modifier.height(6.dp))
                     PrimaryButton(text = "Start training", onClick = onStartTraining)
+                }
+            }
+            today.bestMove?.let { best ->
+                item {
+                    Card(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(role = Role.Button, onClick = { onBestMove(best) }),
+                        background = GoodSoftColor,
+                        border = GoodLineColor,
+                    ) {
+                        Text(best.title, fontSize = 13.sp, color = GoodText2Color)
+                        Text(best.text, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = TextColor)
+                        Text(best.line, fontSize = 13.sp, color = GoodText2Color)
+                    }
                 }
             }
             if (today.gamesLine.isNotEmpty()) {

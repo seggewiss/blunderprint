@@ -8,6 +8,10 @@ All notable changes to Blunderprint are listed here. The format follows
 
 ### Added
 
+- Phone: what you did well, beside your mistakes. A game opens on your best move and has a *Good* tab; the Games list
+  names the best thing in a game; Today shows your best move of the week; a solved drill card says you missed that move
+  in your game, and a session names the mistakes you put right; Progress gets *Getting better* and *Your best moves*.
+  The rating tile shows a change only from 20 rated games on.
 - Phone: the DGT Pegasus over Bluetooth, Lichess sign-in and real Lichess games in Train › Play, and handing the board to the Chess.com app.
 - Phone: set up a book exercise on the Pegasus step by step with its lights, and record a game played over the board on the Pegasus (Train › Play), saved to Games.
 - Games, Plan and analysis on your phone: your games with their board, graph, mistakes and notes; this week's plan
@@ -92,6 +96,7 @@ All notable changes to Blunderprint are listed here. The format follows
 
 ### Fixed
 
+- Phone: *Skip* on the last drill card of *Start training* goes on to the puzzles, instead of leaving an empty drill.
 - Focus mode ends with the training session (Leave, Finish, End session), and when you go to another place. The
   session bar's *Focus mode* button turns into *Show the menu* while it's on, in Drill and in Puzzles.
 

@@ -782,6 +782,55 @@ class JsonTest {
     }
 
     @Test
+    fun gameWithItsGoodTab() {
+        val view = parseGameView(
+            """{"id": 27, "sub": "4 good moves, 7 blunders", "sub_good": "4 good moves", "label": "13...Nxg4!",
+                "label_style": "good", "ply": 25, "shown": 26, "tab": "good",
+                "tabs": [{"id": "moves", "label": "Moves"}, {"id": "good", "label": "Good (4)"}],
+                "good": [{"ply": 26, "move": "13...Nxg4!", "line": "Wins a bishop after 13.Bg4", "kind": "Caught a slip"}],
+                "good_empty": "", "facts_title": "THE WHOLE GAME",
+                "facts": [{"title": "Clean stretch", "line": "Moves 1–7 without a mistake"}]}"""
+        )
+        assertEquals("good", view.tab)
+        assertEquals(GameTab("good", "Good (4)"), view.tabs[1])
+        assertEquals(GoodMove(26, "13...Nxg4!", "Wins a bishop after 13.Bg4", "Caught a slip"), view.good.single())
+        assertEquals(GameFact("Clean stretch", "Moves 1–7 without a mistake"), view.facts.single())
+        assertEquals("4 good moves", view.subGood)
+        assertEquals("good", view.labelStyle)
+        assertEquals(26, view.shown)
+    }
+
+    @Test
+    fun praiseOnTodayInAListAndAfterASession() {
+        val today = parseToday(
+            """{"best_move": {"title": "Your best move this week", "text": "13...Nxg4 against mkrause wins a bishop",
+                "line": "17 Dec", "game_id": 27, "at": 25}}"""
+        )
+        assertEquals(BestMove("Your best move this week", "13...Nxg4 against mkrause wins a bishop", "17 Dec", 27, 25), today.bestMove)
+        assertNull(parseToday("""{"best_move": null}""").bestMove)
+        val list = parseGamesList("""{"rows": [{"id": 27, "good": "13...Nxg4 wins a bishop"}]}""")
+        assertEquals("13...Nxg4 wins a bishop", list.rows.single().good)
+
+        val left = parseDrillLeave("""{"message": "Logged.", "praise": {"title": "1 of", "text": "8...Be6"}, "none_solved": ""}""")
+        assertEquals(SessionDone("", "", "Logged.", Praise("1 of", "8...Be6"), ""), left)
+        val none = parsePuzzle("""{"state": "done", "praise": null, "none_solved": "None solved this time."}""")
+        assertNull(none.praise)
+        assertEquals("None solved this time.", none.noneSolved)
+    }
+
+    @Test
+    fun progressWithBetterAndBestMoves() {
+        val progress = parseProgress(
+            """{"better": {"title": "Getting better", "text": "Your last 10", "good": true,
+                           "rows": [{"title": "Hung a piece", "text": "4 times, down from 9"}]},
+                "best": {"title": "Your best moves", "text": "Tap one", "rows": [
+                    {"move": "13...Nxg4!", "line": "17 Dec · mkrause · wins a bishop", "game_id": 27, "ply": 25}]}}"""
+        )
+        assertEquals(BetterCard("Getting better", "Your last 10", true, listOf(Praise("Hung a piece", "4 times, down from 9"))), progress.better)
+        assertEquals(BestRow("13...Nxg4!", "17 Dec · mkrause · wins a bishop", 27, 25), progress.best?.rows?.single())
+    }
+
+    @Test
     fun progressWithTilesChartsAndRecentMistakes() {
         val progress = parseProgress(
             """{"title": "Progress", "scope": {"head": "All 20 games count.", "rest": "", "change": "Change on your PC: Plan › Games that count."},

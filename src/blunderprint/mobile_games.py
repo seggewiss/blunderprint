@@ -5,7 +5,8 @@ string (phone.answer). The words are the desktop's where it has them, and the sp
 
 Positions and plies: a ply is a half-move number, 1 for White's first move. 'pos' is how many moves are on the board
 (game_goto(ply) shows the position after move ply). A move, a mistake, a graph mark or a category is named by its ply.
-game_goto(ply, focus=True) shows a mistake the way the desktop does: the position before that move, with its arrows."""
+game_goto(ply, focus=True) shows a mistake the way the desktop does: the position before that move, with its arrows. A
+good move (praise.py) is shown the same way, with a green arrow."""
 from __future__ import annotations
 
 import dataclasses
@@ -16,7 +17,22 @@ from typing import Protocol
 import chess
 import chess.pgn
 
-from . import analysis, board_svg, db, export, mobile, mobile_analysis, pgnio, phone, plan, scope, sync, sync_words, training
+from . import (
+    analysis,
+    board_svg,
+    db,
+    export,
+    mobile,
+    mobile_analysis,
+    pgnio,
+    phone,
+    plan,
+    praise,
+    scope,
+    sync,
+    sync_words,
+    training,
+)
 
 SHOW = ("all", "count", "other")
 RESULT_TEXT = {"win": "Win", "loss": "Loss", "draw": "Draw"}
@@ -33,6 +49,10 @@ NOTES_HINT = ("Write down what you thought during the game, where you were unsur
 HIDDEN = "Engine hidden. Write your own notes first."
 NO_MISTAKES = "No mistakes or blunders in this game."
 ANALYSE_FIRST = "Analyse the game to see your mistakes."
+NO_GOOD = "No good move stands out in this one. Not every game has one."
+ANALYSE_FOR_GOOD = "Analyse the game to see your good moves."
+NO_SIDE = "Set your side first: hold the game in the list and choose I was White or I was Black."
+WHOLE_GAME = "THE WHOLE GAME"
 CATEGORY_TITLE = "Category (change it if wrong)"
 
 
@@ -45,7 +65,8 @@ class _Game:
     """The game open on the phone: its position, the focused mistake, and the viewer's switches."""
     game_id: int
     pos: int = 0
-    focus: int | None = None  # the move (index) a mistake is shown for, with its arrows
+    focus: int | None = None  # the move (index) a mistake or a good move is shown for, with its arrows
+    tab: str = "moves"        # the tab the game opens on
     hide: bool = False
     flip: bool = False
     analysing: bool = False
@@ -117,8 +138,8 @@ def _elo(n: int | None) -> str:
 
 # ------------------------------------------------------------------ the list
 
-def _row(g: sqlite3.Row, why: str | None) -> dict:
-    """One line of the list: the desktop's columns as three lines."""
+def _row(g: sqlite3.Row, why: str | None, good: str) -> dict:
+    """One line of the list: the desktop's columns as three lines, and the best thing in the game ('' for none)."""
     opp = g["opponent"] or f"{g['white']} – {g['black']}"
     if g["opp_elo"]:
         opp = f"{opp} ({g['opp_elo']})"
@@ -137,7 +158,7 @@ def _row(g: sqlite3.Row, why: str | None) -> dict:
         line3 += f" · {why}"
     return {"id": g["id"], "opponent": opp, "result": RESULT_TEXT.get(g["user_result"], ""),
             "result_style": RESULT_STYLE.get(g["user_result"], "muted"), "line2": line2, "line3": line3,
-            "dimmed": why is not None}
+            "good": good, "dimmed": why is not None}
 
 
 @phone.answer
@@ -159,11 +180,12 @@ def games_screen(show: str = "count", query: str = "") -> dict:
     games = con.execute(f"SELECT * FROM games WHERE {' AND '.join(where)} "
                         "ORDER BY date DESC, end_time DESC, id DESC", params).fetchall()
     rows = []
+    accurate = praise.most_accurate(con)
     for g in games:
         why = sc.reason(g)
         if (show == "count" and why is not None) or (show == "other" and why is None):
             continue
-        rows.append(_row(g, why))
+        rows.append(_row(g, why, praise.highlight(con, g, accurate)))
     labels = {"all": f"All games ({total})", "count": f"Games that count ({counting})",
               "other": f"Games that don't ({total - counting})"}
     if counting == total:
@@ -264,17 +286,24 @@ def game_action(game_id: int, action: str) -> dict:
 # ------------------------------------------------------------------ a game
 
 @phone.answer
-def game_open(game_id: int) -> dict:
-    """Opens a game: at your first mistake when it's analysed, else at the start."""
+def game_open(game_id: int, at: int = -1) -> dict:
+    """Opens a game: on your best move when it has one, else at your first mistake, else at the start. at: the index of
+    a move to open on instead (0 is White's first move), as Today and Progress name it; -1 for none."""
     global _open
     con = db.db()
     g = _game(con, game_id)
     st = _Game(game_id=game_id)
     _open = st
     if g["analyzed"]:
+        good = [m.ply for m in praise.good_moves(con, g)]
         mine = _mistake_indexes(_rows(con, game_id), g["user_color"])
-        if mine:
-            st.pos = st.focus = mine[0]
+        first = at if at >= 0 else (good or mine or [None])[0]
+        if first is not None:
+            st.pos = st.focus = first
+        if first in mine:
+            st.tab = "mistakes"
+        if first in good or (at < 0 and praise.facts(con, g, praise.most_accurate(con))):
+            st.tab = "good"
     return _view(con)
 
 
@@ -299,8 +328,8 @@ def game_step(delta: str) -> dict:
 
 @phone.answer
 def game_goto(ply: int, focus: bool = False) -> dict:
-    """The position after move ply (focus=False), or the position before the move ply with its arrows (focus=True): a
-    mistake's ply, as the 'My mistakes' list gives it."""
+    """The position after move ply (focus=False), or the position before the move ply with its arrows (focus=True): the
+    ply of a mistake or a good move, as their lists give it."""
     con = db.db()
     st = _current()
     if focus:
@@ -418,13 +447,18 @@ def _view(con: sqlite3.Connection) -> dict:
     focus = st.focus if st.focus is not None and 0 <= st.focus < last else None
     hidden = st.hide
     marks_on = analysed and not hidden
+    good = praise.good_moves(con, g) if marks_on else []
+    good_at = {m.ply: m for m in good}
+    facts = praise.facts(con, g, praise.most_accurate(con)) if marks_on else []
     orientation = chess.BLACK if (user == "black") != st.flip else chess.WHITE
     arrows: list[board_svg.Arrow] = []
     if focus is not None:
         board, played = boards[focus], moves[focus]
         last_move = moves[focus - 1] if focus > 0 else None
         r = rows.get(focus)
-        if marks_on and r is not None:
+        if focus in good_at:
+            arrows = [board_svg.Arrow(played.from_square, played.to_square, board_svg.BEST_ARROW)]
+        elif marks_on and r is not None:
             best = chess.Move.from_uci(r["best_uci"]) if r["best_uci"] else None
             arrows = board_svg.move_arrows(played, best, board_svg.PLAYED_ARROW)
         label = _label(focus, board.san(played))
@@ -436,6 +470,10 @@ def _view(con: sqlite3.Connection) -> dict:
             best = chess.Move.from_uci(r["best_uci"])
             arrows = [board_svg.Arrow(best.from_square, best.to_square, board_svg.INFO_ARROW)]
         label = _label(st.pos - 1, boards[st.pos - 1].san(moves[st.pos - 1])) if st.pos else "Start position"
+    shown = focus + 1 if focus is not None else st.pos  # the move the label names
+    shown_good = good_at.get(shown - 1)
+    if shown_good is not None:
+        label += shown_good.mark
     graph = None
     if marks_on:
         points: list[float] = []
@@ -447,11 +485,13 @@ def _view(con: sqlite3.Connection) -> dict:
             points.append(round(analysis.win_pct(row["eval_after"]), 1))  # the position after move p + 1
             if row["judgement"] and (user is None or row["color"] == user):
                 marks.append({"ply": p + 1, "style": _colour(row["judgement"])})
+            elif p in good_at:
+                marks.append({"ply": p + 1, "style": "good"})
         graph = {"points": points, "marks": marks}
     moves_out = []
     for p in range(0, last, 2):
-        moves_out.append({"no": p // 2 + 1, "white": _move_view(p, boards, moves, rows, hidden),
-                          "black": _move_view(p + 1, boards, moves, rows, hidden) if p + 1 < last else None})
+        moves_out.append({"no": p // 2 + 1, "white": _move_view(p, boards, moves, rows, good_at, hidden),
+                          "black": _move_view(p + 1, boards, moves, rows, good_at, hidden) if p + 1 < last else None})
     mistakes = []
     if not hidden:
         for p in _mistake_indexes(rows, user):
@@ -467,6 +507,15 @@ def _view(con: sqlite3.Connection) -> dict:
         mistakes_empty = NO_MISTAKES
     else:
         mistakes_empty = ""
+    if good or facts:
+        good_empty = ""
+    elif hidden:
+        good_empty = HIDDEN
+    elif not analysed:
+        good_empty = ANALYSE_FOR_GOOD
+    else:
+        good_empty = NO_GOOD if user else NO_SIDE
+    good_count = f"{len(good)} good move{_s(len(good))}" if good else ""
     menu = [{"id": "share", "label": "Share PGN…"}]
     if g["url"]:
         menu.append({"id": "website", "label": "Open on website"})
@@ -475,15 +524,28 @@ def _view(con: sqlite3.Connection) -> dict:
         "id": st.game_id,
         "title": f"{g['white']} vs {g['black']}",
         "header": _header(g),
-        "sub": _sub(g, hidden),
+        "sub": _sub(g, hidden, good_count),
+        "sub_good": good_count,  # the part of sub in green
         "analysed": analysed,
         "board": phone.board_view(board, orientation, last_move, arrows),
         "label": label,
+        "label_style": "good" if shown_good is not None else "",
         "ply": st.pos,
+        "shown": shown,
         "last_ply": last,
         "graph": graph,
-        "detail": _detail(st, focus, boards, moves, rows, analysed),
+        "detail": (_good_detail(shown_good) if shown_good is not None
+                   else _detail(st, focus, boards, moves, rows, analysed)),
+        "tab": st.tab,
+        "tabs": [{"id": "moves", "label": "Moves"},
+                 {"id": "good", "label": f"Good ({len(good)})" if good else "Good"},
+                 {"id": "mistakes", "label": f"Mistakes ({len(mistakes)})" if mistakes else "Mistakes"},
+                 {"id": "notes", "label": "Notes"}],
         "moves": moves_out,
+        "good": [{"ply": m.ply + 1, "move": m.label + m.mark, "line": m.line, "kind": m.kind} for m in good],
+        "good_empty": good_empty,
+        "facts_title": WHOLE_GAME if facts else "",
+        "facts": [{"title": f.title, "line": f.line} for f in facts],
         "mistakes": mistakes,
         "mistakes_empty": mistakes_empty,
         "notes": g["notes"] or "",
@@ -502,14 +564,14 @@ def _header(g: sqlite3.Row) -> str:
     return (f"{g['white']}{_elo(white_elo)} vs {g['black']}{_elo(black_elo)} · {g['result'] or ''}")
 
 
-def _sub(g: sqlite3.Row, hidden: bool = False) -> str:
+def _sub(g: sqlite3.Row, hidden: bool = False, good: str = "") -> str:
     """The line under the header; with the engine hidden, without what the engine found (accuracy, errors)."""
     bits = [training.date_text(g["date"]), g["time_class"] or "", g["opening"] or ""]
     if g["analyzed"] and g["user_color"] and not hidden:
         if g["accuracy"] is not None:
             bits.append(f"your accuracy {g['accuracy']:.0f}%")
         blunders, mistakes, inacc = g["n_blunders"] or 0, g["n_mistakes"] or 0, g["n_inacc"] or 0
-        bits.append(f"{blunders} blunder{_s(blunders)}, {mistakes} mistake{_s(mistakes)}, "
+        bits.append(f"{good + ', ' if good else ''}{blunders} blunder{_s(blunders)}, {mistakes} mistake{_s(mistakes)}, "
                     f"{inacc} inaccurac{'y' if inacc == 1 else 'ies'}")
     elif not g["analyzed"]:
         bits.append("not analysed yet")
@@ -517,12 +579,19 @@ def _sub(g: sqlite3.Row, hidden: bool = False) -> str:
 
 
 def _move_view(p: int, boards: list[chess.Board], moves: list[chess.Move], rows: dict[int, sqlite3.Row],
-               hidden: bool) -> dict:
+               good_at: dict[int, praise.Good], hidden: bool) -> dict:
     """One move of the move list; ply is its half-move number (game_goto takes it). Marks hide with the engine."""
     row = rows.get(p)
     judgement = "" if hidden or row is None else (row["judgement"] or "")
+    if p in good_at:
+        return {"ply": p + 1, "san": boards[p].san(moves[p]), "mark": good_at[p].mark, "style": "good"}
     return {"ply": p + 1, "san": boards[p].san(moves[p]), "mark": _mark(judgement),
             "style": _colour(judgement) if judgement else ""}
+
+
+def _good_detail(m: praise.Good) -> phone.Spans:
+    """What a good move does: '13...Nxg4! Good move, Caught a slip: it takes White's bishop on g4…'"""
+    return phone.spans(("good b", f"{m.label}{m.mark} Good move"), ("", ", "), ("b", m.kind), ("", f": {m.text}"))
 
 
 def _detail(st: _Game, focus: int | None, boards: list[chess.Board], moves: list[chess.Move],

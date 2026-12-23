@@ -33,6 +33,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.blunderprint.app.BarList
+import com.blunderprint.app.BestList
+import com.blunderprint.app.BetterCard
 import com.blunderprint.app.ChartSeries
 import com.blunderprint.app.CoachCard
 import com.blunderprint.app.OpeningsList
@@ -44,8 +46,8 @@ import com.blunderprint.app.RecentList
 /**
  * The Progress place: the scope line and the change line, the filters ([onTimeControl] with a time control's id,
  * [onRange] with a range's id), the coach card (its button calls [onCoach]), the tiles two to a row, the three charts,
- * the bar lists, the openings and the recent mistakes (a tap calls [onRecent] with the game's id and the ply). The
- * places bar opens Today, Train, Games and Plan. [view] is null while loading. The screen scrolls.
+ * the bar lists, the openings and the recent mistakes. Between the tiles and the charts: what is getting better and your
+ * best moves. A tap on a best move or a mistake calls [onMove] with the game's id and the ply. The places bar opens Today, Train, Games and Plan. [view] is null while loading. The screen scrolls.
  */
 @Composable
 fun ProgressScreen(
@@ -53,7 +55,7 @@ fun ProgressScreen(
     onTimeControl: (String) -> Unit,
     onRange: (Int) -> Unit,
     onCoach: () -> Unit,
-    onRecent: (Int, Int) -> Unit,
+    onMove: (Int, Int) -> Unit,
     onToday: () -> Unit,
     onTrain: () -> Unit,
     onGames: () -> Unit,
@@ -109,12 +111,14 @@ fun ProgressScreen(
                         if (pair.size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
+                view.better?.let { card -> BetterBox(card = card) }
+                view.best?.let { list -> BestBox(list = list, onMove = onMove) }
                 view.rating?.let { chart -> ChartBox(chart = chart) }
                 view.errors?.let { chart -> ChartBox(chart = chart) }
                 view.accuracy?.let { chart -> ChartBox(chart = chart) }
                 view.bars.forEach { list -> BarBox(list = list) }
                 view.openings?.let { list -> OpeningsBox(list = list) }
-                view.recent?.let { list -> RecentBox(list = list, onRecent = onRecent) }
+                view.recent?.let { list -> RecentBox(list = list, onRecent = onMove) }
             }
         }
     }
@@ -180,6 +184,47 @@ private fun TileCard(tile: ProgressTile, modifier: Modifier) {
                     null -> Text2Color
                 },
             )
+        }
+    }
+}
+
+/** What is getting better: green with its rows when something clearly improved, else a plain card with the words for none. */
+@Composable
+private fun BetterBox(card: BetterCard) {
+    Card(
+        background = if (card.good) GoodSoftColor else SurfaceColor,
+        border = if (card.good) GoodLineColor else LineColor,
+    ) {
+        Text(card.title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TextColor)
+        Text(card.text, fontSize = 13.sp, color = if (card.good) GoodText2Color else Text2Color)
+        card.rows.forEach { row ->
+            Text(spansText(listOf("good b" to "${row.title}: ", "" to row.text)), fontSize = 14.sp, color = TextColor)
+        }
+    }
+}
+
+/** Your best moves, newest first: the move in green and its line. A tap calls [onMove] with the game and the ply. */
+@Composable
+private fun BestBox(list: BestList, onMove: (Int, Int) -> Unit) {
+    Card {
+        Text(list.title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TextColor)
+        Text(list.text, fontSize = 13.sp, color = Text2Color)
+        Spacer(Modifier.height(6.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            list.rows.forEach { row ->
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Surface2Color)
+                        .clickable(role = Role.Button, onClick = { onMove(row.gameId, row.ply) })
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(row.move, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = GoodTextColor)
+                    Text(row.line, fontSize = 13.sp, color = Text2Color)
+                }
+            }
         }
     }
 }

@@ -7,7 +7,7 @@ import json
 import re
 import sqlite3
 
-from . import coach, db, phone, plan, scope, stats
+from . import coach, db, phone, plan, praise, scope, stats
 
 # The desktop's colours (ui/theme.py), copied here because that module imports Qt.
 SERIES = ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef", "#eb6263"]
@@ -30,6 +30,9 @@ EMPTY = {"title": "No analysed games yet",
 NO_REVIEW = {"title": "No review yet", "text": "Your PC's coach writes one: Coach › Write a new review."}
 NO_REVIEW_TEXT = "There's no coach review yet. Your PC's coach writes one: Coach › Write a new review."
 ROLLING_TEXT = "Rolling average over 10 games. Down is good."
+RATED_FROM = 20  # rated games in range before the rating tile shows a change: the first ones still find your level
+BEST_LIMIT = 5
+NOT_YET = "Nothing has clearly improved in your last 10 games yet. Your focus this week is the place to start."
 
 
 def _move_label(ply: int, san: str, mark: str = "") -> str:
@@ -93,9 +96,11 @@ def _tiles(games: list[sqlite3.Row], analysed: list[sqlite3.Row], all_analysed: 
     if rated:
         first, last = rated[0], rated[-1]
         d = last["user_elo"] - first["user_elo"]
-        tiles.append(_tile("Current rating", str(last["user_elo"]),
-                           f"{last['time_class']} · {'+' if d >= 0 else ''}{d} in range",
-                           d >= 0 if len(rated) > 1 else None))
+        if len(rated) < RATED_FROM:
+            tiles.append(_tile("Current rating", str(last["user_elo"]), last["time_class"] or ""))
+        else:
+            tiles.append(_tile("Current rating", str(last["user_elo"]),
+                               f"{last['time_class']} · {'+' if d >= 0 else ''}{d} in range", d >= 0))
     else:
         tiles.append(_tile("Current rating", "–"))
     return tiles
@@ -184,6 +189,30 @@ def _recent(con: sqlite3.Connection, analysed: list[sqlite3.Row]) -> dict:
     return {"title": "Recent mistakes and blunders", "text": "Tap one to open it in the game", "rows": out}
 
 
+def _better(con: sqlite3.Connection) -> dict | None:
+    """'Getting better': what clearly improved in your last games that count, whatever the screen's filters. good: there
+    is something. None before the first analysed game."""
+    games, rows = praise.getting_better(con)
+    if not games:
+        return None
+    start = 2 * praise.WINDOW
+    if games < start:
+        text = f"This starts at {start} games that count. You have {games}."
+    else:
+        text = f"Your last {praise.WINDOW} games against the {praise.WINDOW} before" if rows else NOT_YET
+    return {"title": "Getting better", "text": text, "good": bool(rows),
+            "rows": [{"title": title, "text": line} for title, line in rows]}
+
+
+def _best(con: sqlite3.Connection, analysed: list[sqlite3.Row]) -> dict | None:
+    """'Your best moves': one per game, newest first. ply is the move's index, as in the recent mistakes."""
+    rows = [{"move": m.label + m.mark,
+             "line": " · ".join(x for x in (praise.day_text(g["date"]), g["opponent"] or "", m.does.removeprefix("is "))
+                                if x),
+             "game_id": g["id"], "ply": m.ply} for g, m in praise.best_moves(con, analysed, BEST_LIMIT)]
+    return {"title": "Your best moves", "text": "Tap one to open it in the game", "rows": rows} if rows else None
+
+
 def _coach_card(con: sqlite3.Connection) -> dict:
     row, review = coach.latest_review(con)
     if row is None or review is None:
@@ -212,6 +241,8 @@ def progress_screen(tc: str = "all", last: int = 20) -> dict:
         "empty": None if analysed else EMPTY,
         "coach": _coach_card(con),
         "tiles": _tiles(games, analysed, all_analysed),
+        "better": _better(con),
+        "best": _best(con, analysed),
         "rating": _rating(con, tc, last),
         "errors": errors,
         "accuracy": accuracy,

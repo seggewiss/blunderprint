@@ -300,12 +300,11 @@ class MainActivity : ComponentActivity() {
         }
 
         // The Session done screen. Train 10 min joins the drill's summary and the puzzles' with " · ".
-        fun showDone(heading: String, summary: String, logged: String, more: String) {
-            val parts = if (puzzleTrain) listOf(drillSummary, summary) else listOf(summary)
-            sessionDone = SessionDone(
-                heading = heading,
+        fun showDone(finished: SessionDone, more: String) {
+            val parts = if (puzzleTrain) listOf(drillSummary, finished.summary) else listOf(finished.summary)
+            sessionDone = finished.copy(
                 summary = parts.filter { it.isNotEmpty() }.joinToString(" · "),
-                logged = logged.ifEmpty { drillLogged },
+                logged = finished.logged.ifEmpty { drillLogged },
             )
             moreLabel = if (puzzleTrain) "" else more
             screen = Screen.DONE
@@ -315,7 +314,7 @@ class MainActivity : ComponentActivity() {
         fun applyPuzzle(view: PuzzleView) {
             if (view.state == "done") {
                 puzzle = null
-                showDone(view.heading, view.summary, view.logged, view.moreLabel)
+                showDone(SessionDone(view.heading, view.summary, view.logged, view.praise, view.noneSolved), view.moreLabel)
             } else {
                 puzzle = view
             }
@@ -375,12 +374,12 @@ class MainActivity : ComponentActivity() {
         // Leaves the drill (×, or back). Train 10 min ends with its words on the Session done screen; the free
         // Drill goes back to Train with what it logged.
         suspend fun leaveDrill() {
-            val message = Core.drillLeave()
+            val left = Core.drillLeave()
             answered()
             drill = null
             if (drillTrain) {
                 drillTrain = false
-                sessionDone = SessionDone(heading = "Session ended", summary = "", logged = message)
+                sessionDone = left.copy(heading = "Session ended")
                 moreLabel = ""
                 screen = Screen.DONE
             } else if (fromPlan) {
@@ -388,14 +387,14 @@ class MainActivity : ComponentActivity() {
                 plan = Core.planScreen()
                 screen = Screen.PLAN
             } else {
-                trainNotice = message
+                trainNotice = left.logged
                 screen = Screen.TRAIN
             }
         }
 
-        // Next card. After the last card of Train 10 min the drill's summary is kept and the puzzles start.
-        suspend fun nextCard() {
-            val view = Core.drillNext()
+        // The card after Next card or Skip. After the last card of Train 10 min the drill's summary is kept and the
+        // puzzles start.
+        suspend fun nextCard(view: DrillView) {
             answered()
             if (view.next == "puzzles") {
                 drillSummary = view.summary
@@ -425,7 +424,7 @@ class MainActivity : ComponentActivity() {
             val finished = Core.puzzlesEnd()
             answered()
             puzzle = null
-            showDone(finished.heading, finished.summary, finished.logged, more)
+            showDone(finished, more)
         }
 
         // "5 more": the same kind of session again, from the Session done screen.
@@ -471,13 +470,14 @@ class MainActivity : ComponentActivity() {
             gamesList = Core.gamesScreen(gamesShow, gamesQuery)
         }
 
-        // Opens a game (at its first mistake of yours, or at the start); its note and progress start empty.
-        suspend fun openGame(id: Int) {
-            gameBack = Screen.GAMES
+        // Opens a game on your best move, or your first mistake, or the start; its note and progress start empty. [at] is
+        // the move to open on instead (Today's best move, a row of Progress), and [back] where the back arrow goes.
+        suspend fun openGame(id: Int, at: Int = -1, back: Screen = Screen.GAMES) {
+            gameBack = back
             gameSaved = ""
             gameProgress = null
             gameError = null
-            game = Core.gameOpen(id)
+            game = Core.gameOpen(id, at)
             screen = Screen.GAME
         }
 
@@ -576,13 +576,6 @@ class MainActivity : ComponentActivity() {
             review = null
             screen = Screen.REVIEW
             review = Core.coachReview(uid)
-        }
-
-        // Opens a game at [ply] (a recent mistake of the Progress): the game is opened, then its move at that ply is shown.
-        suspend fun openGameAt(id: Int, ply: Int) {
-            openGame(id)
-            gameBack = Screen.PROGRESS
-            game = Core.gameGoto(ply)
         }
 
         // The board line under a board screen: the board's settings when it's connected, else connecting to it.
@@ -1103,6 +1096,7 @@ class MainActivity : ComponentActivity() {
                     onTick = { id, isDone -> tick(id, isDone) },
                     onSettings = { screen = Screen.SYNC },
                     onStartTraining = { scope.launch { startTraining() } },
+                    onBestMove = { best -> scope.launch { openGame(best.gameId, best.at, Screen.TODAY) } },
                     onTrain = { screen = Screen.TRAIN },
                     onGames = { screen = Screen.GAMES },
                     onProgress = { screen = Screen.PROGRESS },
@@ -1144,8 +1138,8 @@ class MainActivity : ComponentActivity() {
                     onMove = { uci -> scope.launch { moveDrill(uci) } },
                     onStep = { delta -> scope.launch { drill = Core.drillStep(delta) } },
                     onShow = { which -> scope.launch { drill = Core.drillShow(which) } },
-                    onSkip = { scope.launch { drill = Core.drillSkip(); answered() } },
-                    onNext = { scope.launch { nextCard() } },
+                    onSkip = { scope.launch { nextCard(Core.drillSkip()) } },
+                    onNext = { scope.launch { nextCard(Core.drillNext()) } },
                     onLeave = { scope.launch { leaveDrill() } },
                     onWrong = { id -> scope.launch { drill = Core.drillWrong(id); answered() } },
                     onOpenCategories = { scope.launch { categories = Core.drillCategories() } },
@@ -1248,6 +1242,7 @@ class MainActivity : ComponentActivity() {
                     onMenu = { id -> scope.launch { gameMenu(id) } },
                     onStep = { delta -> scope.launch { game = Core.gameStep(delta) } },
                     onGoto = { ply -> scope.launch { game = Core.gameGoto(ply) } },
+                    onFocus = { ply -> scope.launch { game = Core.gameGoto(ply, focus = true) } },
                     onAnalyse = { scope.launch { analyseGame() } },
                     onHideEngine = { on -> scope.launch { game = Core.gameHideEngine(on) } },
                     onOpenCategories = { ply ->
@@ -1263,7 +1258,11 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     onNotes = { text -> scope.launch { gameSaved = Core.gameNotes(text) } },
-                    backLabel = if (gameBack == Screen.PROGRESS) "Back to Progress" else "Back to Games",
+                    backLabel = when (gameBack) {
+                        Screen.PROGRESS -> "Back to Progress"
+                        Screen.TODAY -> "Back to Today"
+                        else -> "Back to Games"
+                    },
                 )
                 Screen.PLAN -> PlanScreen(
                     plan = plan,
@@ -1285,7 +1284,7 @@ class MainActivity : ComponentActivity() {
                         scope.launch { reloadProgress() }
                     },
                     onCoach = { scope.launch { openReview("") } },
-                    onRecent = { id, ply -> scope.launch { openGameAt(id, ply) } },
+                    onMove = { id, ply -> scope.launch { openGame(id, ply, Screen.PROGRESS) } },
                     onToday = { screen = Screen.TODAY },
                     onTrain = { screen = Screen.TRAIN },
                     onGames = { screen = Screen.GAMES },

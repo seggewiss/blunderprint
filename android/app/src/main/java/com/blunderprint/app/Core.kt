@@ -165,8 +165,8 @@ object Core {
 
     suspend fun drillNext(): DrillView = parseDrill(call(TRAIN, "drill_next"))
 
-    /** Leaves the drill and logs its session; returns the words of the log. */
-    suspend fun drillLeave(): String = parseMessage(call(TRAIN, "drill_leave"))
+    /** Leaves the drill and logs its session; returns the words of the log and what the session put right. */
+    suspend fun drillLeave(): SessionDone = parseDrillLeave(call(TRAIN, "drill_leave"))
 
     /** Runs one action of the "Wrong card?" sheet, by its id. */
     suspend fun drillWrong(actionId: String): DrillView = parseDrill(call(TRAIN, "drill_wrong", actionId))
@@ -256,12 +256,15 @@ object Core {
     suspend fun gameAction(gameId: Int, action: String): GameActionResult =
         parseGameActionResult(call(GAMES, "game_action", gameId, action))
 
-    suspend fun gameOpen(gameId: Int): GameView = parseGameView(call(GAMES, "game_open", gameId))
+    /** Opens a game on your best move, or your first mistake. [at] is the move to open on instead (0 is the first), or -1. */
+    suspend fun gameOpen(gameId: Int, at: Int = -1): GameView = parseGameView(call(GAMES, "game_open", gameId, at))
 
     /** [delta] is "start", "back", "forward" or "end". */
     suspend fun gameStep(delta: String): GameView = parseGameView(call(GAMES, "game_step", delta))
 
-    suspend fun gameGoto(ply: Int): GameView = parseGameView(call(GAMES, "game_goto", ply))
+    /** The position after move [ply]; with [focus] the position before it, with the arrows of a mistake or a good move. */
+    suspend fun gameGoto(ply: Int, focus: Boolean = false): GameView =
+        parseGameView(call(GAMES, "game_goto", ply, focus))
 
     suspend fun gameFlip(): GameView = parseGameView(call(GAMES, "game_flip"))
 
