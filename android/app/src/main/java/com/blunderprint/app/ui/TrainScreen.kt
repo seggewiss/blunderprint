@@ -28,7 +28,8 @@ import com.blunderprint.app.TrainMenu
 
 /**
  * The Train screen: the Drill, the Puzzles, the Endgames and the exercises on your own games ([onOwn] with their
- * kind), each with the line the core gives it, and the places bar. [menu] is null while loading. [notice] is what leaving the drill logged, shown until the next start.
+ * kind), each with the line the core gives it, and the places bar. [menu] is null while loading. [notice] is what
+ * leaving the drill logged, shown until the next start.
  */
 @Composable
 fun TrainScreen(
@@ -38,10 +39,7 @@ fun TrainScreen(
     onPuzzles: () -> Unit,
     onEndgames: () -> Unit,
     onBooks: () -> Unit,
-    onToday: () -> Unit,
-    onGames: () -> Unit,
-    onProgress: () -> Unit,
-    onPlan: () -> Unit,
+    onPlace: (Place) -> Unit,
     handoff: EboardHandoff? = null,
     onPlay: () -> Unit = {},
     onTakeBack: () -> Unit = {},
@@ -89,14 +87,7 @@ fun TrainScreen(
             }
             notice?.let { Text(it, fontSize = 14.sp, color = TextColor) }
         }
-        PlacesBar(
-            selected = Place.TRAIN,
-            onToday = onToday,
-            onTrain = {},
-            onGames = onGames,
-            onProgress = onProgress,
-            onPlan = onPlan,
-        )
+        PlacesBar(selected = Place.TRAIN, onPlace = onPlace)
     }
 }
 

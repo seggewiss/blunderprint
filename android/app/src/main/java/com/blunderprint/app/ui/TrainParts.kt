@@ -1,7 +1,5 @@
 package com.blunderprint.app.ui
 
-import android.content.Context
-import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -42,9 +40,6 @@ import com.blunderprint.app.Solution
 import com.blunderprint.app.Spans
 import com.blunderprint.app.Turn
 import com.blunderprint.app.Verdict
-
-/** The five places of the bar at the bottom of Today, Train, Games, Progress and Plan. */
-enum class Place { TODAY, TRAIN, GAMES, PROGRESS, PLAN }
 
 /**
  * The top line of a session: [text] (the counter, or the screen's name), then × ([close] true, "Leave the session")
@@ -169,7 +164,7 @@ fun SolutionBox(solution: Solution, onStep: (Int) -> Unit, onShow: (String) -> U
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             StepButton(icon = R.drawable.ic_chevron_left, label = "Back one move", onClick = { onStep(-1) })
             StepButton(icon = R.drawable.ic_chevron_right, label = "Forward one move", onClick = { onStep(1) })
-            Text(lineText(solution), fontSize = 13.sp, color = Text2Color, modifier = Modifier.weight(1f))
+            Text(lineText(solution.moves, solution.at), fontSize = 13.sp, color = Text2Color, modifier = Modifier.weight(1f))
         }
     }
 }
@@ -191,67 +186,6 @@ fun CategoryBox(category: Category) {
         }
         Text(spansText(category.line), fontSize = 14.sp, color = TextColor)
     }
-}
-
-/** The bar of places at the bottom of Today, Train, Games, Progress and Plan. [selected] is the place shown. */
-@Composable
-fun PlacesBar(
-    selected: Place,
-    onToday: () -> Unit,
-    onTrain: () -> Unit,
-    onGames: () -> Unit,
-    onProgress: () -> Unit,
-    onPlan: () -> Unit,
-) {
-    Column(Modifier.fillMaxWidth().background(SurfaceColor)) {
-        Box(Modifier.fillMaxWidth().height(1.dp).background(LineColor)) {}
-        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp)) {
-            PlaceItem(
-                label = "Today",
-                icon = R.drawable.ic_today,
-                selected = selected == Place.TODAY,
-                onClick = onToday,
-                modifier = Modifier.weight(1f),
-            )
-            PlaceItem(
-                label = "Train",
-                icon = R.drawable.ic_train,
-                selected = selected == Place.TRAIN,
-                onClick = onTrain,
-                modifier = Modifier.weight(1f),
-            )
-            PlaceItem(
-                label = "Games",
-                icon = R.drawable.ic_games,
-                selected = selected == Place.GAMES,
-                onClick = onGames,
-                modifier = Modifier.weight(1f),
-            )
-            PlaceItem(
-                label = "Progress",
-                icon = R.drawable.ic_progress,
-                selected = selected == Place.PROGRESS,
-                onClick = onProgress,
-                modifier = Modifier.weight(1f),
-            )
-            PlaceItem(
-                label = "Plan",
-                icon = R.drawable.ic_plan,
-                selected = selected == Place.PLAN,
-                onClick = onPlan,
-                modifier = Modifier.weight(1f),
-            )
-        }
-    }
-}
-
-/** Android's share sheet with the PGN as text, for mail, Drive or a chess app. */
-fun sharePgn(context: Context, name: String, pgn: String) {
-    val send = Intent(Intent.ACTION_SEND)
-        .setType("text/plain")
-        .putExtra(Intent.EXTRA_SUBJECT, name)
-        .putExtra(Intent.EXTRA_TEXT, pgn)
-    context.startActivity(Intent.createChooser(send, "Share PGN…"))
 }
 
 /** Styled text from the core as an AnnotatedString: the colour word, and "b" for bold. */
@@ -276,11 +210,11 @@ internal fun styleColor(word: String): Color? = when (word) {
     else -> null
 }
 
-/** The moves of the line, with the one on the board (the last of the first [Solution.at]) highlighted. */
-private fun lineText(solution: Solution): AnnotatedString = buildAnnotatedString {
-    solution.moves.forEachIndexed { index, move ->
+/** The [moves] of a line, with the one on the board (the last of the first [at]) highlighted. */
+internal fun lineText(moves: List<String>, at: Int): AnnotatedString = buildAnnotatedString {
+    moves.forEachIndexed { index, move ->
         if (index > 0) append(" ")
-        if (index == solution.at - 1) {
+        if (index == at - 1) {
             withStyle(SpanStyle(color = TextColor, background = AccentLineColor)) { append(move) }
         } else {
             append(move)
@@ -313,9 +247,9 @@ internal fun Segment(label: String, selected: Boolean, onClick: () -> Unit, modi
     }
 }
 
-/** A 44 dp arrow button of the solution's line. */
+/** A 44 dp arrow button of a line of moves. */
 @Composable
-private fun StepButton(icon: Int, label: String, onClick: () -> Unit) {
+internal fun StepButton(icon: Int, label: String, onClick: () -> Unit) {
     val shape = RoundedCornerShape(6.dp)
     Box(
         Modifier
@@ -344,22 +278,5 @@ internal fun Pill(text: String, good: Boolean = false) {
         contentAlignment = Alignment.Center,
     ) {
         Text(text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (good) GoodTextColor else AccentTextColor)
-    }
-}
-
-/** One place of the bar: its icon and name, in the accent colour when it is the place shown. */
-@Composable
-private fun PlaceItem(label: String, icon: Int, selected: Boolean, onClick: () -> Unit, modifier: Modifier) {
-    val color = if (selected) AccentTextColor else Text2Color
-    Column(
-        modifier
-            .defaultMinSize(minHeight = 52.dp)
-            .clickable(role = Role.Tab, onClick = onClick)
-            .padding(vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Icon(painter = painterResource(icon), contentDescription = null, tint = color, modifier = Modifier.size(22.dp))
-        Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = color)
     }
 }

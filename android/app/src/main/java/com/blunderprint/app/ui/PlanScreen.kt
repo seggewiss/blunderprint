@@ -53,10 +53,7 @@ fun PlanScreen(
     plan: PlanView?,
     onFocus: (PlanAction) -> Unit,
     onTick: (Int, String, Boolean) -> Unit,
-    onToday: () -> Unit,
-    onTrain: () -> Unit,
-    onGames: () -> Unit,
-    onProgress: () -> Unit,
+    onPlace: (Place) -> Unit,
     onMilestone: (Int, Boolean) -> Unit = { _, _ -> },
     onDaily: (Boolean) -> Unit = {},
 ) {
@@ -70,14 +67,7 @@ fun PlanScreen(
         containerColor = BackgroundColor,
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
-            PlacesBar(
-                selected = Place.PLAN,
-                onToday = onToday,
-                onTrain = onTrain,
-                onGames = onGames,
-                onProgress = onProgress,
-                onPlan = {},
-            )
+            PlacesBar(selected = Place.PLAN, onPlace = onPlace)
         },
     ) { padding ->
         Column(

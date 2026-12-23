@@ -22,7 +22,7 @@ import java.util.concurrent.Executors
  * The Python core, called from Kotlin.
  *
  * All Python runs on one thread ("python"). Every suspend function switches to it, so callers can use
- * them from any coroutine. Answers are JSON, parsed by the functions in Json.kt.
+ * them from any coroutine. Answers are JSON, parsed by the functions in the *Json.kt files.
  */
 object Core {
     private const val MOBILE = "blunderprint.mobile"

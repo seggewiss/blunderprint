@@ -1,6 +1,5 @@
 package com.blunderprint.app.ui
 
-import android.content.Context
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -375,15 +374,5 @@ private fun ClockLine(name: String, clock: String, low: Boolean) {
             fontWeight = FontWeight.Bold,
             color = if (low) CriticalTextColor else TextColor,
         )
-    }
-}
-
-/** Opens the Chess.com app, or chess.com/play in the browser when the app isn't installed. */
-fun openChessCom(context: Context) {
-    val launch = context.packageManager.getLaunchIntentForPackage("com.chess")
-    if (launch != null) {
-        context.startActivity(launch)
-    } else {
-        openWebsite(context, "https://www.chess.com/play")
     }
 }
