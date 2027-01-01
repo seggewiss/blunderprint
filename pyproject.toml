@@ -46,8 +46,8 @@ dev = [
     "opencv-python-headless>=4.10",   # the reference OpenCV that tests/test_cvlite.py compares with, and the tools' drawing
     "pytest>=8.3",
     "pytest-qt>=4.4",
-    "ruff==0.17.7",           # pinned: new rules or inference changes shouldn't break CI on their own;
-    "basedpyright==1.40.2",   # Dependabot proposes updates
+    "ruff==0.17.8",           # pinned: new rules or inference changes shouldn't break CI on their own;
+    "basedpyright==1.40.3",   # Dependabot proposes updates
     "keyring>=25",          # so the type checker sees the non-Windows secret store on Windows too
     "pre-commit>=4.0",
 ]
